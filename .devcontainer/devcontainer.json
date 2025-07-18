@@ -1,0 +1,17 @@
+{
+  "name": "porphyrio",
+  "image": "ghcr.io/ppoi/devcontainer-images/type-alpha:latest",
+  "capAdd": ["AUDIT_WRITE", "NET_RAW"],
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "redhat.vscode-yaml"
+      ],
+      "settings": {
+        "files.encoding": "utf8",
+        "files.eol": "\r\n",
+        "editor.useTabStops": false
+      }
+    }
+  }
+}
