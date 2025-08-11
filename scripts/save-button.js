@@ -25,13 +25,29 @@ const style = `.porphyrio {
 .porphyrio:hover .controls {
   display: block;
 }
-.porphyrio .controls button {
-  padding: 2px 16px;
-  font-size: 16px;
-  font-family: Roboto;
-  border-radius: 8px;
-  margin: 8px;
-}`;
+.porphyrio .controls {
+  button {
+    padding: 2px 16px;
+    font-size: 16px;
+    font-family: Roboto;
+    border-radius: 8px;
+    border-style: none;
+    margin: 8px;
+    color: #292A60;
+    background-color: #C0C1FF;
+  }
+  button:hover {
+    background-color: #E1E0FF;
+  }
+  button:active {
+    /* background-color: #A0A3FE; */
+    box-shadow: 2px 2px 5px #A0A3FE;
+  }
+  button.clicked {
+    background-color: #CC9EB8;
+  }
+}
+`;
 
 const addSaveButton = ()=>{
   const styleElement = document.createElement('style');
@@ -53,16 +69,18 @@ const addSaveButton = ()=>{
   saveButton.textContent = 'SAVE';
   saveButton.addEventListener('click', (ev)=>{
     ev.preventDefault();
+
+    const classList = saveButton.classList;
+    if(!classList.contains('clicked')) {
+      saveButton.classList.add('clicked')
+    };
+
     const img = document.querySelector('img');
     const imageUrl = img.getAttribute('src');
     chrome.runtime.sendMessage({
-      imageUrl: imageUrl
+      imageUrl: imageUrl,
+      closeTab: checkbox.checked
     });
-    if(checkbox.checked) {
-      setTimeout(()=>{
-        window.close();
-      }, 3000);
-    }
   });
 
   const closeButton = controls.appendChild(document.createElement('button'));

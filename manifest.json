@@ -4,7 +4,8 @@
   "version": "0.0.1",
   "manifest_version": 3,
   "permissions": [
-    "downloads"
+    "downloads",
+    "tabs"
   ],
   "action": {
     "default_popup": "popup.html",
