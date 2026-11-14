@@ -1,16 +1,25 @@
 {
   "name": "porphyrio",
-  "image": "ghcr.io/ppoi/devcontainer-images/type-alpha:latest",
+  "build": {
+    "dockerfile": "Containerfile"
+  },
+  "overrideCommand": false,
   "capAdd": ["AUDIT_WRITE", "NET_RAW"],
+  "containerEnv": {
+    "CLAUDE_CODE_USE_BEDROCK": "1",
+    "ANTHROPIC_MODEL": "${localEnv:VSCODE_ANTHROPIC_MODEL}"
+  },
   "customizations": {
     "vscode": {
       "extensions": [
+        "anthropic.claude-code",
         "redhat.vscode-yaml"
       ],
       "settings": {
         "files.encoding": "utf8",
         "files.eol": "\r\n",
-        "editor.useTabStops": false
+        "editor.useTabStops": false,
+        "editor.tabSize": 2
       }
     }
   }
