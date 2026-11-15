@@ -1,0 +1,6 @@
+FROM ghcr.io/ppoi/devcontainer-images/type-alpha:latest
+
+COPY configure/ /tmp/configure/
+RUN sudo chmod -R 755 /tmp/configure/install.sh && /tmp/configure/install.sh && sudo rm -rf /tmp/configure
+
+CMD ["tail", "-f", "/dev/null"]

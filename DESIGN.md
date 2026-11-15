@@ -1,0 +1,390 @@
+# Porphyrio 技術設計書
+
+## 機能概要
+
+### オリジナル画像表示
+- `https://x.com/*` 配下のページで、画像ダイアログ要素が検出された時に画面右上に **Original** ボタンが表示されます
+- **表示タイミング**:
+  - ページ直接表示時: dialog 要素が存在する場合に表示
+  - ページ遷移時: TL から画像をクリックしてカルーセル画面に遷移した場合に表示
+  - ページ戻り時: TL に戻るとボタンはDOMから削除される
+- **Original ボタンの動作**: クリックすると、以下の処理でオリジナル画像を新規タブで表示します。
+  - `div[role="dialog"]` 要素内の `div[aria-label="Image"] img` セレクターから画像を取得
+  - 次表示ボタン (`button[aria-label="Next slide"]`) が存在する場合、クリックして次の画像を表示
+  - 次表示ボタンがなくなるまで繰り返して、全画像 URL を収集
+  - URL API を使用して各画像 URL のクエリパラメータ `name` を `orig` に設定（既存パラメータがある場合は置き換え）
+  - 新規タブで各画像 URL を表示（複数画像の場合、複数タブが開く）
+
+### 画像ダウンロード
+- `https://pbs.twimg.com/media/*` のページにアクセスすると、画像上部にコントロールバーが表示されます
+- **SAVE ボタン**: 表示されている画像をダウンロードします（ダウンロード保存ダイアログが表示されます）
+- **CLOSE ボタン**: 現在のタブを閉じます
+- **ダブルクリック保存**: 画像上でダブルクリックすると SAVE ボタンと同じ動作でダウンロードします
+- **自動タブクローズ機能**: チェックボックスで有効/無効を切り替え可能です
+  - 有効時: ダウンロード完了後、他にタブが開いている場合は当該タブを自動クローズ
+
+
+## アーキテクチャ
+
+### 概要
+- **Manifest Version**: 3
+- **ベースディレクトリ**: `src/`
+- **拡張機能タイプ**: Chrome Extension (SPA対応)
+
+---
+
+## ファイル構成
+
+### `manifest.json`
+拡張機能の設定ファイル
+
+**権限**:
+- `downloads`: 画像ダウンロード機能に必要
+- `tabs`: タブ操作（作成・削除）に必要
+
+**リソース**:
+- **ポップアップ**: `popup.html`
+- **アイコン**: `icon.png`
+- **バックグラウンドワーカー**: `scripts/worker.js`
+
+**コンテンツスクリプト**:
+- `scripts/save-button.js` 
+  - 対象: `https://pbs.twimg.com/media/*`
+  - 機能: 画像ダウンロード
+- `scripts/original-image-button.js`
+  - 対象: `https://x.com/*`
+  - 機能: オリジナル画像表示（dialog検出時のみボタン表示）
+
+---
+
+### `scripts/save-button.js`
+
+**機能**: 画像ダウンロード機能のコンテンツスクリプト
+
+**UI/UXデザイン**:
+- 画像上部に固定のコントロールバーを表示（40px の高さ）
+- ホバー時にコントロール要素を表示
+
+**ボタン・要素**:
+
+| 要素 | 動作 | 説明 |
+|------|------|------|
+| **SAVE ボタン** | クリック | 画像 URL をバックグラウンドワーカーに送信（ダウンロード実行） |
+| **CLOSE ボタン** | クリック | `window.close()` でタブを閉じる |
+| **ダブルクリック** | 画像上で実行 | SAVE ボタンと同じ動作でダウンロード |
+| **チェックボックス** | ON/OFF | タブ自動クローズ機能の有効/無効を制御 |
+
+**処理フロー**:
+```
+1. コンテンツスクリプトが img 要素を取得
+2. SAVEボタン/ダブルクリック時に chrome.runtime.sendMessage() 実行
+3. バックグラウンドワーカーがダウンロード処理を実行
+4. チェックボックスが有効 && 複数タブ開放中 → タブ自動クローズ
+```
+
+**スタイル**:
+- **コンテナ背景**:
+  - デフォルト: 透明 (`#00000000`)
+  - ホバー: 半透明黒 (`#0000006F`)
+- **ボタン**:
+  - デフォルト: 薄紫 (`#C0C1FF`)
+  - ホバー: より明るい紫 (`#E1E0FF`)
+  - アクティブ: 影付きフィードバック (`#A0A3FE`)
+  - クリック済み: ピンク色 (`#CC9EB8`)
+
+**デバッグ機能**:
+- コンソールログ出力: `[porphyrio]` プレフィックス付き
+
+---
+
+### `scripts/original-image-button.js`
+
+**機能**: オリジナル画像表示機能のコンテンツスクリプト
+
+**URL チェック** (`isPhotoPage()` 関数):
+- URL パターン: `https://x.com/{username}/status/{tweetid}/photo/{imageno}`
+- 正規表現: `/https:\/\/x\.com\/[^/]+\/status\/[^/]+\/photo\/[^/]+/`
+- Base64互換文字を含むID形式に対応
+- 将来のID形式変更にも耐性あり
+
+**監視・検出**:
+- `MutationObserver` で DOM 変更を常時監視
+- `div[role="dialog"]` 要素の追加・削除を監視
+- dialog 追加時 && photo ページ → Original ボタンを作成・表示
+- dialog 削除時 OR photo ページではない → Original ボタンを削除
+
+**UI/UXデザイン**:
+- 画面右上に固定表示
+- z-index: 10000（最前面）
+
+**ボタンスタイル**:
+- **デフォルト**: 薄紫 (`#C0C1FF`)、影付き (0 2px 8px rgba(0, 0, 0, 0.15))
+- **ホバー**: より明るい紫 (`#E1E0FF`)
+- **アクティブ**: 影付きフィードバック (`#A0A3FE`)
+
+**collectAllImages() 関数** (async/await):
+
+非同期で全画像 URL を収集する関数
+
+```javascript
+collectAllImages() {
+  1. div[role="dialog"] 要素を取得
+  2. div[aria-label="Image"] img セレクターから画像URL取得
+  3. Set に格納（重複回避）
+  4. button[aria-label="Next slide"] が存在？
+     → クリック実行
+     → 500ms 待機（DOM更新待ち）
+     → 画像抽出を繰り返し
+  5. ボタン消滅 or 最大100回で終了
+  6. 全画像 URL 配列を返却
+}
+```
+
+**処理フロー**:
+
+```
+[Original ボタンクリック]
+  ↓
+collectAllImages() 実行
+  ├─ dialog から画像1,2取得
+  ├─ Next ボタンクリック
+  ├─ 500ms 待機
+  ├─ 画像3,4取得
+  ├─ Next ボタンクリック
+  ├─ ...（繰り返し）
+  └─ Next ボタン消滅 → 終了
+  ↓
+URL API で name=orig を設定
+  ↓
+chrome.runtime.sendMessage() で各 URL を送信
+  ↓
+各バックグラウンドワーカーが新規タブを作成
+  ↓
+500ms 待機（タブ作成完了を待つ）
+  ↓
+Close ボタン（button[aria-label="Close"]）をクリック
+  ↓
+ダイアログが閉じて元のページに戻る
+```
+
+**ボタンクリック時の処理**:
+- `collectAllImages()` で全画像 URL を非同期に取得
+- URL API を使用してクエリパラメータ `name` を `orig` に設定（既存パラメータ重複回避）
+- 各 URL を `chrome.runtime.sendMessage()` でバックグラウンドワーカーに送信
+- 複数画像の場合は複数タブが開く
+- 500ms 待機してタブ作成完了を待つ
+- Close ボタン（`button[aria-label="Close"]`）をクリックしてダイアログを閉じる
+- Close ボタンが見つからない場合は warn ログを出力
+
+**重要な仕様**:
+- **URL チェック**: 表示条件として `/status/*/photo/*` パターンを確認
+- **Set で重複管理**: 同一 URL を複数回追加しない
+- **500ms 待機** (collectAllImages内): X の SPA で DOM が更新されるまでの時間
+- **500ms 待機** (ダイアログ内): タブ作成完了を待ってからダイアログを閉じる
+- **最大100回制限**: 無限ループ防止
+- **URL API 使用**: クエリパラメータの重複を回避
+
+**デバッグ機能**:
+- コンソールログ出力: `[porphyrio]` プレフィックス付き
+- ログ内容:
+  - `[porphyrio] dialog element found`
+  - `[porphyrio] clicking next button, count: N`
+  - `[porphyrio] collected total images: X`
+
+---
+
+### `scripts/worker.js`
+
+**機能**: バックグラウンド処理（ServiceWorker）
+
+**メッセージリスナー**:
+
+```javascript
+chrome.runtime.onMessage.addListener(async (message, sender, senResponse) => {
+  if (message.action === 'openOriginalImage') {
+    // オリジナル画像表示処理
+  } else if (message.imageUrl) {
+    // 画像ダウンロード処理
+  }
+});
+```
+
+**処理タイプ1: 画像ダウンロード** (`message.imageUrl`)
+
+```
+[メッセージ受信: { imageUrl: "...", closeTab: true }]
+  ↓
+chrome.downloads.download({
+  url: message.imageUrl,
+  saveAs: true  // ダウンロードダイアログを表示
+})
+  ↓
+ダウンロード成功？
+  ├─ YES:
+  │   ├─ message.closeTab === true?
+  │   │   └─ YES: 2秒待機 → 送信元タブを削除
+  │   └─ NO: 何もしない
+  └─ NO: エラーログ出力
+```
+
+**処理タイプ2: オリジナル画像表示** (`message.action === 'openOriginalImage'`)
+
+```
+[メッセージ受信: { action: 'openOriginalImage', url: "...?name=orig" }]
+  ↓
+chrome.tabs.create({
+  url: message.url,
+  active: false  // バックグラウンドで開く
+})
+  ↓
+[新規タブ作成完了]
+```
+
+**タブ自動クローズの仕様**:
+- 条件:
+  1. `message.closeTab === true`
+  2. 複数タブが開いている（閉じた後に1つ以上残る）
+  3. 送信元タブが存在
+- 動作:
+  - ダウンロード完了後 **2秒待機**
+  - その後タブを削除
+  - 理由: ダウンロード完了のタイミングを確保するため
+
+**複数タブ作成**:
+- コンテンツスクリプトから複数の `message` を受け取った場合、各 URL ごとに新規タブを作成
+
+**デバッグ機能**:
+- コンソールログ出力: `[porphyrio]` プレフィックス付き
+
+---
+
+## 通信フロー
+
+### オリジナル画像表示フロー
+
+```
+┌─────────────────────────────┐
+│ コンテンツスクリプト        │
+│ (original-image-button.js)  │
+└──────────────┬──────────────┘
+               │ [Original ボタン クリック]
+               │ collectAllImages() 実行
+               │ → 全画像 URL を取得
+               │ [複数URL送信]
+               │ chrome.runtime.sendMessage()
+               ↓
+┌──────────────────────────────┐
+│ バックグラウンドワーカー     │
+│ (worker.js)                  │
+│ chrome.runtime.onMessage()   │
+└──────────────┬───────────────┘
+               │ action: 'openOriginalImage'
+               │ chrome.tabs.create()
+               ↓
+        [複数タブ作成]
+          各タブに
+        オリジナル画像を表示
+```
+
+### 画像ダウンロードフロー
+
+```
+┌──────────────────────────┐
+│ コンテンツスクリプト     │
+│ (save-button.js)         │
+└──────────────┬───────────┘
+               │ [SAVE ボタン クリック]
+               │ または
+               │ [ダブルクリック]
+               │
+               │ chrome.runtime.sendMessage()
+               │ { imageUrl: "...", closeTab: true }
+               ↓
+┌──────────────────────────────┐
+│ バックグラウンドワーカー     │
+│ (worker.js)                  │
+│ chrome.downloads.download()  │
+└──────────────┬───────────────┘
+               │
+               ├─ [ダウンロード成功]
+               │   └─ closeTab === true?
+               │       └─ YES: 2秒待機 → タブ削除
+               │
+               └─ [ダウンロード失敗]
+                   └─ エラーログ出力
+```
+
+---
+
+## パフォーマンス考慮事項
+
+### collectAllImages() の待機時間
+
+**500ms の理由**:
+- X(Twitter) のSPA実装で DOM 更新に要する時間
+- 通常は 200-300ms で十分だが、安全マージンを設定
+- ネットワーク遅延を考慮
+
+**調整が必要な場合**:
+- 画像取得漏れ → 500ms 増加を検討
+- 取得が遅い → キャッシュ確認
+
+### MutationObserver の負荷
+
+**最適化**:
+- `childList: true, subtree: true` で全 DOM 変更を監視
+- 毎回クエリセレクターを実行（軽量）
+- ボタンクリック時のみ `collectAllImages()` で重い処理を実行
+
+---
+
+## セキュリティ考慮
+
+### URL 処理
+
+**URL API の使用**:
+```javascript
+const urlObj = new URL(urlString);
+urlObj.searchParams.set('name', 'orig');
+```
+
+**利点**:
+- パラメータの自動エスケープ
+- 既存パラメータとの重複なし
+- 無効な URL 時の例外処理
+
+### メッセージ通信
+
+**ポリシー**:
+- コンテンツスクリプト → バックグラウンドワーカー の単方向
+- バックグラウンドワーカーは信頼できるスクリプトからのメッセージのみ処理
+
+---
+
+## バージョン情報
+
+- **現在のバージョン**: 0.1.1
+- **Manifest Version**: 3
+- **対応ブラウザ**: Chrome（MV3対応）
+
+---
+
+## 開発メモ
+
+### ログ出力
+
+すべてのスクリプトで `[porphyrio]` プレフィックス付きのログを出力。
+デバッグ時は F12 → Console タブで確認。
+
+### 無限ループ防止
+
+`collectAllImages()` で最大100回のループ制限を設定。
+通常、Twitter では10-20回程度で終了。
+
+### DOM 選択
+
+セレクターは Accessibility API に基づいて設定:
+- `div[role="dialog"]`: 標準的なダイアログ要素
+- `div[aria-label="Image"]`: 画像領域の識別
+- `button[aria-label="Next slide"]`: 次ボタンの識別
+- `img`: 画像要素（src 属性から URL 取得）
