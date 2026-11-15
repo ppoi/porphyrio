@@ -1,7 +1,7 @@
 {
   "name": "Porphyrio",
   "description": "飛べない青い鳥",
-  "version": "0.0.1",
+  "version": "0.1.1",
   "manifest_version": 3,
   "permissions": [
     "downloads",
@@ -19,6 +19,12 @@
       "js": ["scripts/save-button.js"],
       "matches": [
         "https://pbs.twimg.com/media/*"
+      ]
+    },
+    {
+      "js": ["scripts/original-image-button.js"],
+      "matches": [
+        "https://x.com/*"
       ]
     }
   ]

@@ -9,6 +9,9 @@
     "CLAUDE_CODE_USE_BEDROCK": "1",
     "ANTHROPIC_MODEL": "${localEnv:VSCODE_ANTHROPIC_MODEL}"
   },
+  "mounts": [
+    {"source": "/mnt/d/Workspace/services/porphyrio", "target": "/mnt/porphyrio", "type": "bind"}
+  ],
   "customizations": {
     "vscode": {
       "extensions": [
