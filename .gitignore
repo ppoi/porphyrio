@@ -1,1 +1,3 @@
 .tmp
+# Claude Code の個人設定（Bedrock の推論プロファイルなど）
+.claude/settings.local.json

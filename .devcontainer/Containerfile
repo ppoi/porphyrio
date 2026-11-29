@@ -1,6 +1,12 @@
 FROM ghcr.io/ppoi/devcontainer-images/type-alpha:latest
 
+# AI agent Python environment (created by configure/install.sh)
+ENV UV_PYTHON_INSTALL_DIR=/home/vscode/.local/share/uv/python \
+    VIRTUAL_ENV=/home/vscode/.venvs/agent \
+    PATH=/home/vscode/.venvs/agent/bin:${PATH}
+
 COPY configure/ /tmp/configure/
-RUN sudo chmod -R 755 /tmp/configure/install.sh && /tmp/configure/install.sh && sudo rm -rf /tmp/configure
+RUN sudo /bin/bash /tmp/configure/install.sh \
+  && sudo rm -rf /tmp/configure
 
 CMD ["tail", "-f", "/dev/null"]
