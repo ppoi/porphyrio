@@ -9,9 +9,9 @@
   - ページ遷移時: TL から画像をクリックしてカルーセル画面に遷移した場合に表示
   - ページ戻り時: TL に戻るとボタンはDOMから削除される
 - **Original ボタンの動作**: クリックすると、以下の処理でオリジナル画像を新規タブで表示します。
-  - `div[role="dialog"]` 要素内の `div[aria-label="Image"] img` セレクターから画像を取得
-  - 次表示ボタン (`button[aria-label="Next slide"]`) が存在する場合、クリックして次の画像を表示
-  - 次表示ボタンがなくなるまで繰り返して、全画像 URL を収集
+  - `div[role="dialog"]` 要素内の `img[src*="pbs.twimg.com/media/"]` から画像を取得（複数画像ではカルーセルの `[role="listitem"]` 内に限定）
+  - 次表示ボタン (`button[aria-label="Next slide"]`) をクリックして次のスライドを表示（画像は遅延読み込みのため）
+  - 全スライド分の画像が揃うか、スライドが進まなくなるまで繰り返して、全画像 URL を収集
   - URL API を使用して各画像 URL のクエリパラメータ `name` を `orig` に設定（既存パラメータがある場合は置き換え）
   - 新規タブで各画像 URL を表示（複数画像の場合、複数タブが開く）
 
@@ -129,16 +129,27 @@
 ```javascript
 collectAllImages() {
   1. div[role="dialog"] 要素を取得
-  2. div[aria-label="Image"] img セレクターから画像URL取得
+  2. 画像URL取得
+     - カルーセルあり: [role="listitem"] img[src*="pbs.twimg.com/media/"]
+     - カルーセルなし（1枚画像）: dialog 内の img[src*="pbs.twimg.com/media/"]
   3. Set に格納（重複回避）
-  4. button[aria-label="Next slide"] が存在？
+  4. 取得済み画像数 < スライド数 の間、以下を繰り返す
+     - スライド数 = [role="list"] > [role="listitem"] の数（カルーセルなしは 1）
+     - button[aria-label="Next slide"] が無ければ終了
      → クリック実行
      → 500ms 待機（DOM更新待ち）
-     → 画像抽出を繰り返し
-  5. ボタン消滅 or 最大100回で終了
-  6. 全画像 URL 配列を返却
+     → 画像抽出
+     → URL の /photo/{n} が変化していなければ終了（スライドが進まない）
+     → クリック回数が 20 を超えたら終了（安全装置）
+  5. 全画像 URL 配列を返却
 }
 ```
+
+**DOM 構造（2026-12 時点）**:
+- dialog: `div[role="dialog"]`（`aria-label="Media Viewer"`）
+- 複数画像: `div[role="group"][aria-roledescription="carousel"] > [role="list"] > [role="listitem"]` … `img[alt="Image"]`
+- 1枚画像: carousel（list/listitem）は存在せず、dialog 内に直接 `img[alt="Image"]` が置かれる
+- 最後のスライドでも `Next slide` ボタンは消えないため、ボタンの有無だけでは終了判定できない
 
 **処理フロー**:
 
@@ -146,13 +157,12 @@ collectAllImages() {
 [Original ボタンクリック]
   ↓
 collectAllImages() 実行
-  ├─ dialog から画像1,2取得
+  ├─ dialog から表示中の画像を取得
   ├─ Next ボタンクリック
   ├─ 500ms 待機
-  ├─ 画像3,4取得
-  ├─ Next ボタンクリック
+  ├─ 遅延読み込みされた画像を取得
   ├─ ...（繰り返し）
-  └─ Next ボタン消滅 → 終了
+  └─ 全スライド分取得 / スライドが進まない / Next ボタンなし / 20回超過 → 終了
   ↓
 URL API で name=orig を設定
   ↓
@@ -162,7 +172,7 @@ chrome.runtime.sendMessage() で各 URL を送信
   ↓
 500ms 待機（タブ作成完了を待つ）
   ↓
-Close ボタン（button[aria-label="Close"]）をクリック
+Close ボタン（div[role="dialog"] button[aria-label="Close"]）をクリック
   ↓
 ダイアログが閉じて元のページに戻る
 ```
@@ -173,7 +183,7 @@ Close ボタン（button[aria-label="Close"]）をクリック
 - 各 URL を `chrome.runtime.sendMessage()` でバックグラウンドワーカーに送信
 - 複数画像の場合は複数タブが開く
 - 500ms 待機してタブ作成完了を待つ
-- Close ボタン（`button[aria-label="Close"]`）をクリックしてダイアログを閉じる
+- dialog 内の Close ボタン（`div[role="dialog"] button[aria-label="Close"]`）をクリックしてダイアログを閉じる
 - Close ボタンが見つからない場合は warn ログを出力
 
 **重要な仕様**:
@@ -181,7 +191,8 @@ Close ボタン（button[aria-label="Close"]）をクリック
 - **Set で重複管理**: 同一 URL を複数回追加しない
 - **500ms 待機** (collectAllImages内): X の SPA で DOM が更新されるまでの時間
 - **500ms 待機** (ダイアログ内): タブ作成完了を待ってからダイアログを閉じる
-- **最大100回制限**: 無限ループ防止
+- **最大20回制限**: 無限ループ防止（1ポストの画像は最大4枚だが余裕を持たせる）
+- **スライド前進チェック**: クリック後に URL の `/photo/{n}` が変わらなければ終了
 - **URL API 使用**: クエリパラメータの重複を回避
 
 **デバッグ機能**:
@@ -378,13 +389,14 @@ urlObj.searchParams.set('name', 'orig');
 
 ### 無限ループ防止
 
-`collectAllImages()` で最大100回のループ制限を設定。
-通常、Twitter では10-20回程度で終了。
+`collectAllImages()` で Next ボタンのクリック回数が20回を超えたら終了する制限を設定。
+1ポストの画像は最大4枚のため、通常は3回以内で終了。
 
 ### DOM 選択
 
 セレクターは Accessibility API に基づいて設定:
-- `div[role="dialog"]`: 標準的なダイアログ要素
-- `div[aria-label="Image"]`: 画像領域の識別
+- `div[role="dialog"]`: 標準的なダイアログ要素（画像ビューア）
+- `[role="list"] > [role="listitem"]`: カルーセルの各スライド（スライド数の算出に使用）
+- `img[src*="pbs.twimg.com/media/"]`: 画像要素（src 属性から URL 取得）
 - `button[aria-label="Next slide"]`: 次ボタンの識別
-- `img`: 画像要素（src 属性から URL 取得）
+- `div[role="dialog"] button[aria-label="Close"]`: ダイアログの閉じるボタン
