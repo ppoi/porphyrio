@@ -2,6 +2,8 @@
 
 console.log('[porphyrio] original-image-button.js loaded');
 
+const STYLE_ELEMENT_ID = 'porphyrio-original-style';
+
 const style = `.porphyrio-original {
   position: fixed;
   top: 16px;
@@ -144,10 +146,13 @@ const addOriginalImageButton = () => {
     existingContainer.remove();
   }
 
-  // スタイルを追加
-  const styleElement = document.createElement('style');
-  styleElement.textContent = style;
-  document.head.append(styleElement);
+  // スタイルを追加（未追加の場合のみ。ボタンは再作成されるが style は使い回す）
+  if (!document.getElementById(STYLE_ELEMENT_ID)) {
+    const styleElement = document.createElement('style');
+    styleElement.id = STYLE_ELEMENT_ID;
+    styleElement.textContent = style;
+    document.head.append(styleElement);
+  }
 
   // コンテナを作成
   const container = document.createElement('div');
