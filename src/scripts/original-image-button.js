@@ -47,13 +47,19 @@ const setOriginalParam = (urlString) => {
   }
 };
 
+// 現在表示中のスライド番号（URL末尾の /photo/{n}）
+const currentPhotoIndex = () => {
+  const m = window.location.pathname.match(/\/photo\/([^/]+)/);
+  return m ? m[1] : null;
+};
+
 const collectAllImages = async () => {
   console.log('[porphyrio] starting to collect all images');
 
   const images = [];
   const seen = new Set();
 
-  // ダイアログ要素を取得
+  // ダイアログ要素を取得（2026-12時点: aria-label="Media Viewer"）
   const dialog = document.querySelector('div[role="dialog"]');
   if (!dialog) {
     console.warn('[porphyrio] dialog element not found');
@@ -62,9 +68,20 @@ const collectAllImages = async () => {
 
   console.log('[porphyrio] dialog element found');
 
+  // スライド（carousel 内の listitem）の総数。画像は遅延読み込みされるため、
+  // 全スライド分の img が揃うまで「Next slide」で進める必要がある
+  // 画像が1枚だけのポストでは carousel（list/listitem）自体が存在しないため、最低1とする
+  const slideCount = () => Math.max(1, dialog.querySelectorAll('[role="list"] > [role="listitem"]').length);
+
   // 画像を抽出する関数
+  // 旧構造: div[aria-label="Image"] img
+  // 現構造: div[role="group"][aria-roledescription="carousel"] > [role="list"] > [role="listitem"] … img[alt="Image"]
+  // 1枚画像: carousel なしで dialog 内に直接 img[alt="Image"] が置かれる
   const extractImages = () => {
-    const imageElements = dialog.querySelectorAll('div[aria-label="Image"] img');
+    const hasCarousel = dialog.querySelector('[role="listitem"]') !== null;
+    const imageElements = dialog.querySelectorAll(
+      hasCarousel ? '[role="listitem"] img[src*="pbs.twimg.com/media/"]' : 'img[src*="pbs.twimg.com/media/"]'
+    );
     console.log('[porphyrio] found image elements:', imageElements.length);
 
     Array.from(imageElements).forEach(img => {
@@ -81,14 +98,17 @@ const collectAllImages = async () => {
   extractImages();
 
   // 次ボタンをクリックして画像を順次取得
+  // 現構造では最後のスライドでも「Next slide」ボタンが消えないため、
+  // 「全スライド分の画像が揃った」か「クリックしてもスライドが進まない」で終了する
   let clickCount = 0;
-  while (true) {
+  while (images.length < slideCount()) {
     const nextBtn = dialog.querySelector('button[aria-label="Next slide"]');
     if (!nextBtn) {
       console.log('[porphyrio] no more next buttons, finished collecting images');
       break;
     }
 
+    const before = currentPhotoIndex();
     console.log('[porphyrio] clicking next button, count:', clickCount + 1);
     nextBtn.click();
 
@@ -98,8 +118,13 @@ const collectAllImages = async () => {
     extractImages();
     clickCount++;
 
-    // 無限ループ防止（100回まで）
-    if (clickCount > 100) {
+    if (currentPhotoIndex() === before) {
+      console.log('[porphyrio] slide did not advance, finished collecting images');
+      break;
+    }
+
+    // 無限ループ防止（1ポストの画像は最大4枚だが余裕を持たせる）
+    if (clickCount > 20) {
       console.warn('[porphyrio] safety limit reached');
       break;
     }
