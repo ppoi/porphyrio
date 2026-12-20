@@ -1,5 +1,7 @@
 'use strict';
 
+console.log('[porphyrio] save-button.js loaded');
+
 const buttonStyle = [
   "padding: 2px 16px",
   "font-size: 16px",
@@ -49,6 +51,26 @@ const style = `.porphyrio {
 }
 `;
 
+
+let saveButton = null;
+let checkbox = null;
+
+const saveImage = ()=>{
+  const classList = saveButton.classList;
+  if(!classList.contains('clicked')) {
+    saveButton.classList.add('clicked')
+  };
+
+  const img = document.querySelector('img');
+  const imageUrl = img.getAttribute('src');
+  console.log('[porphyrio] saving image:', imageUrl);
+  chrome.runtime.sendMessage({
+    imageUrl: imageUrl,
+    closeTab: checkbox.checked
+  });
+}
+
+
 const addSaveButton = ()=>{
   const styleElement = document.createElement('style');
   styleElement.textContent = style;
@@ -60,27 +82,16 @@ const addSaveButton = ()=>{
   const controls = container.appendChild(document.createElement('div'));
   controls.classList.add('controls');
 
-  const checkbox = controls.appendChild(document.createElement('input'));
+  checkbox = controls.appendChild(document.createElement('input'));
   checkbox.setAttribute('type', 'checkbox');
   checkbox.checked = true;
 
-  const saveButton = controls.appendChild(document.createElement('button'));
+  saveButton = controls.appendChild(document.createElement('button'));
   saveButton.setAttribute('type', 'button');
   saveButton.textContent = 'SAVE';
   saveButton.addEventListener('click', (ev)=>{
     ev.preventDefault();
-
-    const classList = saveButton.classList;
-    if(!classList.contains('clicked')) {
-      saveButton.classList.add('clicked')
-    };
-
-    const img = document.querySelector('img');
-    const imageUrl = img.getAttribute('src');
-    chrome.runtime.sendMessage({
-      imageUrl: imageUrl,
-      closeTab: checkbox.checked
-    });
+    saveImage();
   });
 
   const closeButton = controls.appendChild(document.createElement('button'));
@@ -91,6 +102,14 @@ const addSaveButton = ()=>{
   });
 
   document.body.append(container);
+  console.log('[porphyrio] save button added');
+
+  document.body.addEventListener('dblclick', (ev)=>{
+    ev.preventDefault();
+    if(ev.button == 0) {
+      saveImage();
+    }
+  })
 }
 
 addSaveButton();

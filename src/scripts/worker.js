@@ -29,7 +29,9 @@ chrome.runtime.onMessage.addListener(async (message, sender, senResponse)=>{
       } else {
         console.log('[porphyrio] download source tab:', sender.tab);
         if(message.closeTab && tabs.length != 1 && sender.tab != null) {
-          chrome.tabs.remove(sender.tab.id);
+          setTimeout(()=>{
+            chrome.tabs.remove(sender.tab.id);
+          }, 2000);
         }
       }
     });
