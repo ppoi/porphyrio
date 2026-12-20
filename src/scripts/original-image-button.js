@@ -70,13 +70,18 @@ const collectAllImages = async () => {
 
   // スライド（carousel 内の listitem）の総数。画像は遅延読み込みされるため、
   // 全スライド分の img が揃うまで「Next slide」で進める必要がある
-  const slideCount = () => dialog.querySelectorAll('[role="list"] > [role="listitem"]').length;
+  // 画像が1枚だけのポストでは carousel（list/listitem）自体が存在しないため、最低1とする
+  const slideCount = () => Math.max(1, dialog.querySelectorAll('[role="list"] > [role="listitem"]').length);
 
   // 画像を抽出する関数
   // 旧構造: div[aria-label="Image"] img
   // 現構造: div[role="group"][aria-roledescription="carousel"] > [role="list"] > [role="listitem"] … img[alt="Image"]
+  // 1枚画像: carousel なしで dialog 内に直接 img[alt="Image"] が置かれる
   const extractImages = () => {
-    const imageElements = dialog.querySelectorAll('[role="listitem"] img[src*="pbs.twimg.com/media/"]');
+    const hasCarousel = dialog.querySelector('[role="listitem"]') !== null;
+    const imageElements = dialog.querySelectorAll(
+      hasCarousel ? '[role="listitem"] img[src*="pbs.twimg.com/media/"]' : 'img[src*="pbs.twimg.com/media/"]'
+    );
     console.log('[porphyrio] found image elements:', imageElements.length);
 
     Array.from(imageElements).forEach(img => {
