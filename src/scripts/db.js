@@ -7,9 +7,11 @@
 //   posts:  元ポスト 1 件ごと（キー: postId）。1 ポストに複数画像があるため画像と分けて持つ
 //     { postId, url, screenName, displayName, postedAt, text, capturedAt }
 //     インデックス: screenName, postedAt
+//   thumbs: 履歴ページ用の縮小版 1 件ごと（キー: mediaId）。一覧の読み込みを軽く保つため images と分けて持つ
+//     { mediaId, blob, createdAt }
 
 const DB_NAME = 'porphyrio';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise = null;
 
@@ -29,8 +31,19 @@ export const openDb = () => {
           posts.createIndex('screenName', 'screenName');
           posts.createIndex('postedAt', 'postedAt');
         }
+        if (!db.objectStoreNames.contains('thumbs')) {
+          db.createObjectStore('thumbs', { keyPath: 'mediaId' });
+        }
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        // 別の画面（Service Worker・履歴ページ）が DB を更新するときは接続を閉じ、次の呼び出しで開き直す
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        resolve(db);
+      };
       req.onerror = () => {
         dbPromise = null;
         reject(req.error);
@@ -67,6 +80,18 @@ export const putSavedImage = async (image, post) => {
   const tx = db.transaction(['images', 'posts'], 'readwrite');
   tx.objectStore('images').put(image);
   tx.objectStore('posts').put(post);
+  await txDone(tx);
+};
+
+export const getThumb = async (mediaId) => {
+  const db = await openDb();
+  return promisify(db.transaction('thumbs').objectStore('thumbs').get(mediaId));
+};
+
+export const putThumb = async (mediaId, blob) => {
+  const db = await openDb();
+  const tx = db.transaction('thumbs', 'readwrite');
+  tx.objectStore('thumbs').put({ mediaId, blob, createdAt: Date.now() });
   await txDone(tx);
 };
 

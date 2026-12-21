@@ -31,6 +31,7 @@
 - 保存した画像ごとに、元ポストの情報（ポストの URL、投稿者、投稿日時、本文）を IndexedDB に記録します
 - ポップアップの **保存履歴** ボタンで履歴ページ（`history.html`）を開きます
   - 保存日の新しい順にサムネイル・投稿者・投稿日時・保存日時・本文を表示し、ポストとオリジナル画像へのリンクを付けます
+  - サムネイルは保存時に作った縮小版（220×160px の WebP）を表示します。元ポストが削除されてもサムネイルが残ります
   - 投稿者・本文（表示名を含む）・保存日で絞り込めます
 - 規模は年間約 10 万件を前提としています（下記「保存履歴の規模」）
 
@@ -55,11 +56,14 @@
 - `storage`: 保存前の元ポスト情報・保存中のダウンロードを `chrome.storage.session` に一時保存するために必要
 - `unlimitedStorage`: 保存履歴（IndexedDB）がブラウザの容量逼迫時に削除されないようにするため
 
+**ホスト権限**:
+- `https://pbs.twimg.com/*`: Service Worker・履歴ページから画像を読み込み、サムネイルの縮小版を作るため（コンテンツスクリプトで同じホストを対象にしているため、新しい権限の警告は出ない）
+
 **リソース**:
 - **ポップアップ**: `popup.html`（`scripts/popup.js`）
 - **保存履歴ページ**: `history.html`（`scripts/history.js`）
 - **アイコン**: `icon.png`
-- **バックグラウンドワーカー**: `scripts/worker.js`（ES モジュール。`scripts/db.js` を import する）
+- **バックグラウンドワーカー**: `scripts/worker.js`（ES モジュール。`scripts/db.js`・`scripts/thumbnail.js` を import する）
 
 **コンテンツスクリプト**:
 - `scripts/save-button.js` 
@@ -283,6 +287,7 @@ chrome.downloads.download({
   ↓
 chrome.downloads.onChanged
   ├─ complete: 実際のファイルパスを取得 → images / posts に記録 → タブに imageSaved を通知
+  │            → X の画像（name=small）から縮小版を作って thumbs に記録（失敗しても履歴ページで作り直す）
   │            → 送信元ウィンドウに他のタブあり → 1 秒後に送信元タブを削除
   └─ interrupted: 記録しない → タブに imageSaveFailed を通知
 ```
@@ -336,22 +341,41 @@ Original ボタン（アクションバーのボタンを含む）を押した�
 
 保存履歴の IndexedDB アクセス。Service Worker と履歴ページで共用する ES モジュール。
 
-**DB**: `porphyrio`（version 1）
+**DB**: `porphyrio`（version 2。version 2 で `thumbs` を追加）
 
 | ストア | キー | 項目 | インデックス |
 |------|------|------|------|
 | `images` | `mediaId` | `postId`, `index`, `ext`, `filename`（実際の保存パス）, `savedAt` | `postId`, `savedAtMediaId`（`[savedAt, mediaId]`） |
 | `posts` | `postId` | `url`, `screenName`, `displayName`, `postedAt`, `text`, `capturedAt` | `screenName`, `postedAt` |
+| `thumbs` | `mediaId` | `blob`（縮小版の WebP）, `createdAt` | なし |
 
 - 1 ポストに複数画像があるため、本文などはポスト単位で持つ
-- サムネイル画像は保存しない（履歴ページでは `?name=thumb` を X から読み込む）
+- 縮小版は `images` と別のストアに持つ（一覧の読み込みで Blob を読まないようにするため）
 
 **関数**:
 - `getImage(mediaId)` / `getPost(postId)`
 - `putSavedImage(image, post)`: 画像とポストを 1 トランザクションで記録
+- `getThumb(mediaId)` / `putThumb(mediaId, blob)`: 縮小版の読み書き
 - `countImages({ savedFrom, savedTo })`: 件数（保存日の範囲指定可）
 - `listImages({ limit, after, savedFrom, savedTo })`: 保存日の新しい順に `limit` 件。`after` に前ページ最後の `{ savedAt, mediaId }` を渡すと続き（`savedAtMediaId` インデックスのカーソル）
 - `searchImages({ screenName, keyword, savedFrom, savedTo })`: 投稿者（`screenName` インデックス、一致しなければ大文字小文字を無視して全件）・本文／表示名キーワード（`posts` の全件走査）で絞り込み、該当分をすべて返す
+
+---
+
+### `scripts/thumbnail.js`
+
+履歴ページのサムネイル（縮小版）。Service Worker と履歴ページで共用する ES モジュール。
+
+- 縮小版: カードの画像枠（220×160px）に合わせて中央を切り抜いた WebP（quality 0.8）。`createImageBitmap` と `OffscreenCanvas` で作る
+- 元画像: X の `?name=small`（長辺 680px 程度）。`orig` より通信量が少ない
+
+**関数**:
+- `createThumbnail(blob)`: 画像の Blob から縮小版の Blob を作る
+- `generateThumbnail(image)`: X の画像から縮小版を作り、`thumbs` に記録する。元ポストが削除されていると失敗する
+- `loadThumbnail(image)`: 記録済みの縮小版を返す（なければ `null`）。履歴ページのサムネイルの取得はこの関数にまとめている
+- `mediaUrl(image, name)`: `pbs.twimg.com` の画像 URL
+
+**保存先フォルダからの読み込みへの移行（#17）**: File System Access API で保存先フォルダを読めるようになったら、`loadThumbnail()` の中身を「保存ファイルを読んで `createThumbnail()` する」方式に差し替える。ファイルが見つからないときだけ `thumbs` の縮小版を使う併用や、移行後に `thumbs` を消して容量を空けることもできる
 
 ---
 
@@ -363,6 +387,7 @@ Original ボタン（アクションバーのボタンを含む）を押した�
 - 絞り込みあり（投稿者・キーワード）: `searchImages()` で該当分をまとめて読み込む
 - 保存日のみの絞り込み: `listImages()` の範囲指定でページング
 - 表示は仮想スクロール: 固定サイズ（220×340px）のカードを格子状に並べ、見えている行と前後 2 行だけを DOM に置く
+- サムネイル: `thumbs` に縮小版があればそれを表示する。なければ X の `?name=thumb` を表示し、裏で縮小版を作って記録する（同時に 3 件まで。画面外に出たカードの分は始める前に取りやめる）。縮小版も X の画像もないとき（元ポストが削除された古い記録）は枠だけ表示する
 
 ### 保存履歴の規模
 
@@ -377,6 +402,7 @@ Original ボタン（アクションバーのボタンを含む）を押した�
 | 本文キーワード検索（全件走査） | 約 0.7 秒 |
 | 履歴ページの DOM 上のカード数 | 約 36 枚（件数によらない） |
 
+- 縮小版（`thumbs`）は 1 枚あたり数 KB〜15KB 程度（細かい模様の多い画像ほど大きい。合成画像での計測で 12〜15KB）。年 10 万件で 0.5〜1.5GB 程度増える
 - 本文検索が遅くなった場合は n-gram などの索引を検討する
 - 保存先フォルダは投稿者ごと。特定の投稿者に偏ると 1 フォルダのファイル数が多くなる
 
@@ -434,7 +460,8 @@ Original ボタン（アクションバーのボタンを含む）を押した�
                ├─ [complete]
                │   ├─ IndexedDB（images / posts）に記録
                │   ├─ タブに imageSaved を通知 → library_add_check 表示
-               │   └─ 他のタブあり → 1秒待機 → タブ削除
+               │   ├─ 他のタブあり → 1秒待機 → タブ削除
+               │   └─ 縮小版を作って IndexedDB（thumbs）に記録
                │
                └─ [interrupted]
                    └─ タブに imageSaveFailed を通知 → 未保存に戻す
