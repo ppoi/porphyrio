@@ -1,0 +1,9 @@
+# 原則 LF（例外は AGENTS.md の「改行コード」を参照）
+* text=auto eol=lf
+
+# 仕様上 CRLF が必要なファイル（cmd.exe が LF だと誤動作することがある）
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# バイナリ
+*.png binary
