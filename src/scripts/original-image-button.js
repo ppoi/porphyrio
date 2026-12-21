@@ -2,32 +2,6 @@
 
 console.log('[porphyrio] original-image-button.js loaded');
 
-const STYLE_ELEMENT_ID = 'porphyrio-original-style';
-
-const style = `.porphyrio-original {
-  position: fixed;
-  top: 16px;
-  right: 16px;
-  z-index: 10000;
-}
-.porphyrio-original button {
-  padding: 8px 16px;
-  font-size: 14px;
-  font-family: Roboto;
-  border-radius: 8px;
-  border-style: none;
-  color: #292A60;
-  background-color: #C0C1FF;
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-}
-.porphyrio-original button:hover {
-  background-color: #E1E0FF;
-}
-.porphyrio-original button:active {
-  box-shadow: 2px 2px 5px #A0A3FE;
-}`;
-
 const isPhotoPage = () => {
   // URL パターン: https://x.com/{username}/status/{tweetid}/photo/{imageno}
   // tweetid: Base64互換文字を含む可能性あり
@@ -270,6 +244,7 @@ const sendOpenOriginalImages = (images, post) => {
 };
 
 // ダイアログ内の全画像をオリジナルサイズで新規タブに開き、ダイアログを閉じる
+// （アクションバーのボタンで、ポスト内から全画像を読み取れないときのフォールバック）
 const openOriginalImages = async () => {
   // 元ポスト情報（スライドを進める前の URL から読み取る）
   const post = capturePostInfo();
@@ -296,52 +271,6 @@ const openOriginalImages = async () => {
     closeBtn.click();
   } else {
     console.warn('[porphyrio] close button not found');
-  }
-};
-
-const addOriginalImageButton = () => {
-  console.log('[porphyrio] adding original image button');
-
-  // 既存のボタンがあれば削除（重複防止）
-  const existingContainer = document.querySelector('.porphyrio-original');
-  if (existingContainer) {
-    console.log('[porphyrio] removing existing button');
-    existingContainer.remove();
-  }
-
-  // スタイルを追加（未追加の場合のみ。ボタンは再作成されるが style は使い回す）
-  if (!document.getElementById(STYLE_ELEMENT_ID)) {
-    const styleElement = document.createElement('style');
-    styleElement.id = STYLE_ELEMENT_ID;
-    styleElement.textContent = style;
-    document.head.append(styleElement);
-  }
-
-  // コンテナを作成
-  const container = document.createElement('div');
-  container.classList.add('porphyrio-original');
-
-  // ボタンを作成
-  const button = container.appendChild(document.createElement('button'));
-  button.setAttribute('type', 'button');
-  button.textContent = 'Original';
-
-  // ボタンクリックイベント
-  button.addEventListener('click', async (ev) => {
-    ev.preventDefault();
-    console.log('[porphyrio] Original button clicked');
-    await openOriginalImages();
-  });
-
-  document.body.append(container);
-  console.log('[porphyrio] original image button added');
-};
-
-const removeOriginalImageButton = () => {
-  const existingContainer = document.querySelector('.porphyrio-original');
-  if (existingContainer) {
-    console.log('[porphyrio] removing original image button');
-    existingContainer.remove();
   }
 };
 
@@ -523,7 +452,7 @@ const addPostButtons = () => {
   });
 };
 
-// DOM の変更を監視して、dialog の追加・削除に対応
+// DOM の変更を監視して、TL・ポスト画面のアクションバーにボタンを追加する
 let postButtonsScheduled = false;
 const observer = new MutationObserver(() => {
   // アクションバーのボタン追加（変更が続いても 1 フレームに 1 回だけ走査する）
@@ -533,22 +462,6 @@ const observer = new MutationObserver(() => {
       postButtonsScheduled = false;
       addPostButtons();
     });
-  }
-
-  const dialog = document.querySelector('div[role="dialog"]');
-  const button = document.querySelector('.porphyrio-original');
-  const isPhotoPageNow = isPhotoPage();
-
-  // dialog がある && photo ページ && ボタンがない → ボタン作成
-  if (dialog && isPhotoPageNow && !button) {
-    console.log('[porphyrio] photo page detected, adding button');
-    addOriginalImageButton();
-  }
-
-  // (dialog がない OR photo ページではない) && ボタンがある → ボタン削除
-  if ((!dialog || !isPhotoPageNow) && button) {
-    console.log('[porphyrio] leaving photo page or dialog closed, removing button');
-    removeOriginalImageButton();
   }
 });
 

@@ -4,7 +4,7 @@ import { generateThumbnail } from './thumbnail.js';
 console.log('[porphyrio] worker.js loaded');
 
 // chrome.storage.session のキー
-//   ctx:{mediaId} … Original ボタンで開いた画像の元ポスト情報 { post, index, ext }
+//   ctx:{mediaId} … Preview ボタン（アクションバー）で開いた画像の元ポスト情報 { post, index, ext }
 //   dl:{downloadId} … 保存中のダウンロード { mediaId, image, post, tabId, windowTabCount }
 //   pending:{mediaId} … 保存中の画像（二重保存の防止）
 // Service Worker は止まることがあるため、メモリではなく storage.session に持つ
