@@ -243,11 +243,12 @@ const PREVIEW_ICON_PATH = 'M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 // ブックマークボタン（未ブックマーク／ブックマーク済み、英語／日本語UI）
+// aria-label は TL の未ブックマークが "Bookmark"、ブックマーク済みが "Remove bookmark"（小文字）、
+// ポスト画面は "62 Bookmarks. Bookmark" のように変わるため、大文字小文字を区別せずに判定する
 const findBookmarkButton = (article) =>
-  Array.from(article.querySelectorAll('button[aria-label]')).find(b => {
-    const label = b.getAttribute('aria-label');
-    return label.includes('Bookmark') || label.includes('ブックマーク');
-  });
+  Array.from(article.querySelectorAll('button[aria-label]')).find(b =>
+    /bookmark|ブックマーク/i.test(b.getAttribute('aria-label'))
+  );
 
 // ダイアログ（Media Viewer）が開いて画像が読み込まれるまで待つ
 const waitForMediaDialog = async (timeoutMs = 5000) => {
