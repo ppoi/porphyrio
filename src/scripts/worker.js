@@ -4,7 +4,7 @@ console.log('[porphyrio] worker.js loaded');
 
 // chrome.storage.session のキー
 //   ctx:{mediaId} … Original ボタンで開いた画像の元ポスト情報 { post, index, ext }
-//   dl:{downloadId} … 保存中のダウンロード { mediaId, image, post, tabId, closeTab, windowTabCount }
+//   dl:{downloadId} … 保存中のダウンロード { mediaId, image, post, tabId, windowTabCount }
 //   pending:{mediaId} … 保存中の画像（二重保存の防止）
 // Service Worker は止まることがあるため、メモリではなく storage.session に持つ
 
@@ -96,7 +96,6 @@ const saveImage = async (message, sender) => {
       image: { mediaId, postId: post.postId, index, ext },
       post,
       tabId: sender.tab ? sender.tab.id : null,
-      closeTab: !!message.closeTab,
       windowTabCount: windowTabs.length,
     },
   });
@@ -134,11 +133,11 @@ chrome.downloads.onChanged.addListener(async (delta) => {
 
   if (entry.tabId != null) {
     chrome.tabs.sendMessage(entry.tabId, { action: 'imageSaved', mediaId: entry.mediaId }).catch(() => {});
-    // タブの自動クローズ（送信元ウィンドウに他のタブがある場合のみ）
-    if (entry.closeTab && entry.windowTabCount > 1) {
+    // 保存したらタブを自動で閉じる（送信元ウィンドウに他のタブがある場合のみ。保存済み表示が見えるよう少し待つ）
+    if (entry.windowTabCount > 1) {
       setTimeout(() => {
         chrome.tabs.remove(entry.tabId).catch(() => {});
-      }, 2000);
+      }, 1000);
     }
   }
 });
@@ -147,11 +146,12 @@ const handlers = {
   openOriginalImage,
   getImageStatus: (message) => getImageStatus(message.mediaId),
   saveImage,
+  closeTab: (message, sender) => (sender.tab ? chrome.tabs.remove(sender.tab.id) : null),
 };
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   console.log('[porphyrio] message received', message);
-  // 旧形式（{ imageUrl, closeTab }）は saveImage として扱う
+  // 旧形式（{ imageUrl }）は saveImage として扱う
   const action = message.action || (message.imageUrl ? 'saveImage' : null);
   const handler = handlers[action];
   if (!handler) {
