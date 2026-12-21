@@ -14,6 +14,9 @@
   - 全スライド分の画像が揃うか、スライドが進まなくなるまで繰り返して、全画像 URL を収集
   - URL API を使用して各画像 URL のクエリパラメータ `name` を `orig` に設定（既存パラメータがある場合は置き換え）
   - 新規タブで各画像 URL を表示（複数画像の場合、複数タブが開く）
+- **アクションバーのボタン**: TL・ポスト画面の画像付きポストでは、ブックマークボタンの左にオリジナル画像表示ボタン（Material Symbols Outlined の `preview` アイコン）が表示されます
+  - サイズ・色・ホバー表示は右隣の Share ボタンと同じ（TL: 36px / ポスト画面: 40px）
+  - クリックするとポストの画像をクリックして Media Viewer（dialog）を開き、以降は **Original** ボタンと同じ処理を行います
 
 ### 画像ダウンロード
 - `https://pbs.twimg.com/media/*` のページにアクセスすると、画像上部にコントロールバーが表示されます
@@ -113,7 +116,26 @@
 - dialog 追加時 && photo ページ → Original ボタンを作成・表示
 - dialog 削除時 OR photo ページではない → Original ボタンを削除
 
-**UI/UXデザイン**:
+- 同じ MutationObserver で、1フレームに1回 `addPostButtons()` を実行し、画像付きポストのアクションバーにボタンを追加
+
+**アクションバーのボタン** (`addPostButtons()` / `createPostButton()`):
+- 対象: `article` 要素のうち `a[href*="/photo/"]`（画像リンク）とブックマークボタンを持つもの
+  - ブックマークボタン: `aria-label` に `Bookmark` または `ブックマーク` を含む `button`
+  - 追加済み判定: `.porphyrio-post-original`。article が画像なしポストに再利用された場合は取り除く
+- 配置: ブックマークボタンを包む要素の直前（同じ `div.flex.shrink-0` の行内）。ラッパーにはブックマーク側ラッパーの class を複製（TL では `@max-[290px]:hidden`）
+- 見た目: 右隣の Share ボタンの `button` と内側 `span`（`x-engagement-pill`）の class を複製し、svg だけ `preview` アイコン（viewBox `0 -960 960 960`、`fill="currentColor"`）に差し替え
+- クリック: ポスト内の最初の `a[href*="/photo/"]` をクリック → dialog が開き画像が読み込まれるまで最大 5 秒待機 → `openOriginalImages()`（Original ボタンと共通）
+- DOM 構造（2026-12 時点）:
+  ```
+  div.flex.shrink-0.items-center                      … 右側のボタン行
+    button[aria-label="Explain this post"]            … TL のみ
+    div.@max-[290px]:hidden（ポスト画面は class なし）
+      span.contents > button[aria-label="Bookmark"]   … ポスト画面は "62 Bookmarks. Bookmark"
+    button[aria-label="Share"]
+      span.x-engagement-pill.h-9.w-9 > svg            … ポスト画面は h-10 w-10 / svg 20px
+  ```
+
+**UI/UXデザイン**（Original ボタン）:
 - 画面右上に固定表示
 - z-index: 10000（最前面）
 - スタイルは `id="porphyrio-original-style"` の `<style>` 要素として `document.head` に追加
