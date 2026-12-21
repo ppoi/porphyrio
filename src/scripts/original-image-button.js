@@ -130,9 +130,24 @@ const capturePostInfo = (pathname = window.location.pathname) => {
       }
     }
   }
+  // 本文のない画像だけのポストでは本文の要素（[lang]）自体が存在せず、そのポストの DOM だけでは
+  // 「本文がない」と「DOM の変更で読み取れない」を区別できない。
+  // そのため、ポストやほかの要素が読めているかを見て、DOM 変更の疑いがあるときだけ警告する
+  if (articles.length === 0) {
+    console.warn('[porphyrio] post article not found:', postId);
+  } else if (post.displayName == null) {
+    console.warn('[porphyrio] post display name not found:', postId);
+  }
   if (post.text == null) {
-    // 画像のみのポストでは本文がない
-    console.warn('[porphyrio] post text not found:', postId);
+    // ほかのポストの article が表示されていて、そのどれにも [lang] がない:
+    // 本文の目印（lang 属性）が使われなくなった疑い
+    // （photo ページを直接開いたときなど、このポストの article しかないページでは判定できないため警告しない）
+    const allArticles = Array.from(document.querySelectorAll('article'));
+    const hasOtherArticles = allArticles.length > articles.length;
+    if (articles.length > 0 && hasOtherArticles && !allArticles.some(a => a.querySelector('[lang]'))) {
+      console.warn('[porphyrio] no post text ([lang]) found on page:', postId);
+    }
+    // 上記以外は本文のないポストとみなし、空文字で記録する
     post.text = '';
   }
   return post;
