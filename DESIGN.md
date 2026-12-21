@@ -120,7 +120,9 @@
 
 **アクションバーのボタン** (`addPostButtons()` / `createPostButton()`):
 - 対象: `article` 要素のうち `a[href*="/photo/"]`（画像リンク）とブックマークボタンを持つもの
-  - ブックマークボタン: `aria-label` に `Bookmark` または `ブックマーク` を含む `button`
+  - ブックマークボタン: `aria-label` が `/bookmark|ブックマーク/i` に一致する `button`
+    - TL: 未ブックマークは `Bookmark`、ブックマーク済みは `Remove bookmark`（小文字）
+    - ポスト画面: `62 Bookmarks. Bookmark` のように件数付き
   - 追加済み判定: `.porphyrio-post-original`。article が画像なしポストに再利用された場合は取り除く
 - 配置: ブックマークボタンを包む要素の直前（同じ `div.flex.shrink-0` の行内）。ラッパーにはブックマーク側ラッパーの class を複製（TL では `@max-[290px]:hidden`）
 - 見た目: 右隣の Share ボタンの `button` と内側 `span`（`x-engagement-pill`）の class を複製し、svg だけ `preview` アイコン（viewBox `0 -960 960 960`、`fill="currentColor"`）に差し替え
