@@ -3,27 +3,23 @@
 ## 機能概要
 
 ### オリジナル画像表示
-- `https://x.com/*` 配下のページで、画像ダイアログ要素が検出された時に画面右上に **Original** ボタンが表示されます
-- **表示タイミング**:
-  - ページ直接表示時: dialog 要素が存在する場合に表示
-  - ページ遷移時: TL から画像をクリックしてカルーセル画面に遷移した場合に表示
-  - ページ戻り時: TL に戻るとボタンはDOMから削除される
-- **Original ボタンの動作**: クリックすると、以下の処理でオリジナル画像を新規タブで表示します。
-  - `div[role="dialog"]` 要素内の `img[src*="pbs.twimg.com/media/"]` から画像を取得（複数画像ではカルーセルの `[role="listitem"]` 内に限定）
-  - 次表示ボタン (`button[aria-label="Next slide"]`) をクリックして次のスライドを表示（画像は遅延読み込みのため）
-  - 全スライド分の画像が揃うか、スライドが進まなくなるまで繰り返して、全画像 URL を収集
-  - URL API を使用して各画像 URL のクエリパラメータ `name` を `orig` に設定（既存パラメータがある場合は置き換え）
-  - 新規タブで各画像 URL を表示（複数画像の場合、複数タブが開く）
-- **アクションバーのボタン**: TL・ポスト画面の画像付きポストでは、ブックマークボタンの左にオリジナル画像表示ボタン（Material Symbols Outlined の `preview` アイコン）が表示されます
+- `https://x.com/*` の TL・ポスト画面で、画像付きポストのアクションバー（ブックマークボタンの左）に **Preview** ボタン（Material Symbols Outlined の `preview` アイコン）が表示されます
   - サイズ・色・ホバー表示は右隣の Share ボタンと同じ（TL: 36px / ポスト画面: 40px）
-  - クリックするとポストの画像をクリックして Media Viewer（dialog）を開き、以降は **Original** ボタンと同じ処理を行います
+- **Preview ボタンの動作**: クリックすると、ポストの全画像のオリジナル版を新規タブで表示します（複数画像の場合、複数タブが開く）
+  - **直接開く**（`collectImagesFromArticle()`）: ポスト内の画像リンク（`/{screenName}/status/{postId}/photo/{n}`）の `img` から全画像 URL を読み取れた場合は、Media Viewer を開かずに開く
+  - **フォールバック**（`openOriginalImages()`）: 次の場合は、ポストの画像をクリックして Media Viewer（`div[role="dialog"]`）を開き、スライドを送りながら全画像 URL を集め（`collectAllImages()`）、最後に Media Viewer を閉じる
+    - 画像番号が 1..N の連番にならない（動画など画像以外のメディアが間にある、画像が読み込まれていない）
+    - カルーセルに画像リンクのないスライドがある
+    - 同じポストに動画がある
+  - いずれも URL API で各画像 URL のクエリパラメータ `name` を `orig` に設定（既存パラメータがある場合は置き換え）してから開く
+- Media Viewer を自分で開いている状態や、`/photo/{n}` の URL を直接開いた状態にはボタンを表示しない（Media Viewer を閉じてからポストの Preview ボタンを使う）
 
 ### 画像ダウンロード
 - `https://pbs.twimg.com/media/*` のページにアクセスすると、画面左上に保存ボタン、右上に閉じるボタンが常に表示されます
 - **保存ボタン**（Material Symbols `library_add`）: 表示されている画像を `Downloads/porphyrio/{投稿者}/{ポストID}_{n}.{拡張子}` に保存します（保存ダイアログは表示しません）
   - 保存が完了するとアイコンが `library_add_check` に変わり、タブを自動で閉じます（ウィンドウに他のタブがない場合は閉じません）
   - 保存済みの画像は `library_add_check` で表示し、押すと保存せずにタブを閉じます
-  - 元ポストが分からない画像（Original ボタンを経由せずに画像 URL を開いた場合など）では表示しません
+  - 元ポストが分からない画像（Preview ボタンを経由せずに画像 URL を開いた場合など）では表示しません
 - **閉じるボタン**（Material Symbols `close`）: 現在のタブを閉じます
 - **ダブルクリック保存**: 画像上でダブルクリックすると保存ボタンと同じ動作をします（保存済みならタブを閉じるだけ）
 
@@ -71,7 +67,7 @@
   - 機能: 画像ダウンロード
 - `scripts/original-image-button.js`
   - 対象: `https://x.com/*`
-  - 機能: オリジナル画像表示（dialog検出時のみボタン表示）
+  - 機能: オリジナル画像表示（画像付きポストのアクションバーにボタンを表示）
 
 ---
 
@@ -126,6 +122,7 @@
 **機能**: オリジナル画像表示機能のコンテンツスクリプト
 
 **URL チェック** (`isPhotoPage()` 関数):
+- フォールバック時に、Media Viewer が開いたか（URL が photo ページになったか）を確かめるために使う（`waitForMediaDialog()`）
 - URL パターン: `https://x.com/{username}/status/{tweetid}/photo/{imageno}`
 - 正規表現: `/https:\/\/x\.com\/[^/]+\/status\/[^/]+\/photo\/[^/]+/`
 - Base64互換文字を含むID形式に対応
@@ -133,11 +130,7 @@
 
 **監視・検出**:
 - `MutationObserver` で DOM 変更を常時監視
-- `div[role="dialog"]` 要素の追加・削除を監視
-- dialog 追加時 && photo ページ → Original ボタンを作成・表示
-- dialog 削除時 OR photo ページではない → Original ボタンを削除
-
-- 同じ MutationObserver で、1フレームに1回 `addPostButtons()` を実行し、画像付きポストのアクションバーにボタンを追加
+- 1フレームに1回 `addPostButtons()` を実行し、画像付きポストのアクションバーにボタンを追加
 
 **アクションバーのボタン** (`addPostButtons()` / `createPostButton()`):
 - 対象: `article` 要素のうち `a[href*="/photo/"]`（画像リンク）とブックマークボタンを持つもの
@@ -147,7 +140,12 @@
   - 追加済み判定: `.porphyrio-post-original`。article が画像なしポストに再利用された場合は取り除く
 - 配置: ブックマークボタンを包む要素の直前（同じ `div.flex.shrink-0` の行内）。ラッパーにはブックマーク側ラッパーの class を複製（TL では `@max-[290px]:hidden`）
 - 見た目: 右隣の Share ボタンの `button` と内側 `span`（`x-engagement-pill`）の class を複製し、svg だけ `preview` アイコン（viewBox `0 -960 960 960`、`fill="currentColor"`）に差し替え
-- クリック: ポスト内の最初の `a[href*="/photo/"]` をクリック → dialog が開き画像が読み込まれるまで最大 5 秒待機 → `openOriginalImages()`（Original ボタンと共通）
+- クリック（ポスト本体のクリックによる画面遷移は `preventDefault()` / `stopPropagation()` で止める）:
+  1. `collectImagesFromArticle()` でポスト内から全画像 URL を読み取る
+     - 同じポストの画像リンク（`/{screenName}/status/{postId}/photo/` で始まる `a`）の中の `img[src*="pbs.twimg.com/media/"]` を読む（引用ポストの画像は postId が違うため除かれる）
+     - 次のいずれかに当たれば `null`（フォールバック）: リンクに `img` がない、番号が 1..N の連番でない、カルーセルに画像リンクのないスライドがある、同じポスト（画像リンクに最も近い `article`）に `video` / `[data-testid="videoPlayer"]` / `a[href*="/video/"]` がある
+  2. 読み取れた場合: 画像リンクのパスから `capturePostInfo()` で元ポスト情報を読み取り、`sendOpenOriginalImages()` で開く（Media Viewer は開かない）
+  3. 読み取れない場合（フォールバック）: ポスト内の最初の `a[href*="/photo/"]` をクリック → `waitForMediaDialog()` で dialog が開き画像が読み込まれるまで最大 5 秒待機 → `openOriginalImages()`
 - DOM 構造（2026-12 時点）:
   ```
   div.flex.shrink-0.items-center                      … 右側のボタン行
@@ -158,20 +156,9 @@
       span.x-engagement-pill.h-9.w-9 > svg            … ポスト画面は h-10 w-10 / svg 20px
   ```
 
-**UI/UXデザイン**（Original ボタン）:
-- 画面右上に固定表示
-- z-index: 10000（最前面）
-- スタイルは `id="porphyrio-original-style"` の `<style>` 要素として `document.head` に追加
-  - ボタンは表示のたびに再作成されるが、style 要素は未追加の場合のみ追加（重複蓄積を防止）
-
-**ボタンスタイル**:
-- **デフォルト**: 薄紫 (`#C0C1FF`)、影付き (0 2px 8px rgba(0, 0, 0, 0.15))
-- **ホバー**: より明るい紫 (`#E1E0FF`)
-- **アクティブ**: 影付きフィードバック (`#A0A3FE`)
-
 **collectAllImages() 関数** (async/await):
 
-非同期で全画像 URL を収集する関数
+Preview ボタンのフォールバック時に、開いた Media Viewer から非同期で全画像 URL を収集する関数
 
 ```javascript
 collectAllImages() {
@@ -201,10 +188,14 @@ collectAllImages() {
 - 1枚画像: carousel（list/listitem）は存在せず、dialog 内に直接 `img[alt="Image"]` が置かれる
 - 最後のスライドでも `Next slide` ボタンは消えないため、ボタンの有無だけでは終了判定できない
 
-**処理フロー**:
+**処理フロー**（Preview ボタンのフォールバック時。`openOriginalImages()`）:
 
 ```
-[Original ボタンクリック]
+[Preview ボタンクリック → ポスト内から全画像を読み取れない]
+  ↓
+ポストの画像をクリックして Media Viewer を開き、画像が読み込まれるまで待つ（最大 5 秒）
+  ↓
+capturePostInfo() で元ポスト情報を読み取る（スライドを進める前の URL から）
   ↓
 collectAllImages() 実行
   ├─ dialog から表示中の画像を取得
@@ -227,7 +218,7 @@ Close ボタン（div[role="dialog"] button[aria-label="Close"]）をクリッ�
 ダイアログが閉じて元のページに戻る
 ```
 
-**ボタンクリック時の処理**:
+**フォールバック時の処理**:
 - `collectAllImages()` で全画像 URL を非同期に取得
 - URL API を使用してクエリパラメータ `name` を `orig` に設定（既存パラメータ重複回避）
 - 各 URL を `chrome.runtime.sendMessage()` でバックグラウンドワーカーに送信
@@ -237,7 +228,7 @@ Close ボタン（div[role="dialog"] button[aria-label="Close"]）をクリッ�
 - Close ボタンが見つからない場合は warn ログを出力
 
 **重要な仕様**:
-- **URL チェック**: 表示条件として `/status/*/photo/*` パターンを確認
+- **URL チェック**: Media Viewer が開いたことを `/status/*/photo/*` パターンで確認
 - **Set で重複管理**: 同一画像（`/media/{id}` が同じもの）を複数回追加しない
 - **500ms 待機** (collectAllImages内): X の SPA で DOM が更新されるまでの時間
 - **500ms 待機** (ダイアログ内): タブ作成完了を待ってからダイアログを閉じる
@@ -268,7 +259,7 @@ Close ボタン（div[role="dialog"] button[aria-label="Close"]）をクリッ�
 | `closeTab` | save-button.js | 送信元タブを閉じる |
 
 **`chrome.storage.session` のキー**（Service Worker は止まることがあるため、メモリではなくここに持つ）:
-- `ctx:{mediaId}`: Original ボタンで開いた画像の元ポスト情報 `{ post, index, ext }`。保存完了時に削除
+- `ctx:{mediaId}`: Preview ボタン（アクションバー）で開いた画像の元ポスト情報 `{ post, index, ext }`。保存完了時に削除
 - `pending:{mediaId}`: 保存中の画像（二重保存の防止）
 - `dl:{downloadId}`: 保存中のダウンロードと記録する内容、送信元タブ
 
@@ -321,7 +312,8 @@ chrome.tabs.create({ url: message.url, active: false })
 
 ### 元ポスト情報の読み取り（`original-image-button.js` の `capturePostInfo()`）
 
-Original ボタン（アクションバーのボタンを含む）を押した時点で読み取り、`openOriginalImage` に付けて送る。
+Preview ボタン（アクションバー）を押した時点で読み取り、`openOriginalImage` に付けて送る。
+直接開く場合は画像リンクの `href` から求めたパス、フォールバック時は Media Viewer を開いたときの URL（`location.pathname`）を使う。
 
 | 項目 | 取得元 |
 |------|------|
@@ -329,7 +321,7 @@ Original ボタン（アクションバーのボタンを含む）を押した�
 | `postedAt` | ポスト ID（Snowflake）から算出: `(id >> 22) + 1288834974657` ミリ秒 |
 | `displayName` | 該当ポストの `article` 内で `/{screenName}` へのリンクのうち、`@` で始まらないテキスト |
 | `text` | 該当ポストの `article` 内の `[lang]` 要素。引用ポストの本文を除くため、「最も近い `/status/` リンクを含む祖先」にこのポストへのリンクがあるものを選ぶ。短縮リンクは `title` の元 URL、絵文字画像は `alt` に置き換える |
-| `index`（画像ごと） | カルーセルの `[role="listitem"]` の位置（1枚画像は 1） |
+| `index`（画像ごと） | 直接開く場合は画像リンクの `/photo/{n}`、フォールバック時は Media Viewer のカルーセルの `[role="listitem"]` の位置（1枚画像は 1） |
 
 - 該当ポストの `article` は、`a[href*="/status/{postId}"]` を含む `article`（TL・ポスト画面・Media Viewer の背後）
 - 本文が見つからない場合（画像のみのポスト）は空文字で記録する
@@ -427,9 +419,10 @@ Original ボタン（アクションバーのボタンを含む）を押した�
 │ コンテンツスクリプト        │
 │ (original-image-button.js)  │
 └──────────────┬──────────────┘
-               │ [Original ボタン クリック]
-               │ collectAllImages() 実行
-               │ → 全画像 URL を取得
+               │ [Preview ボタン クリック]
+               │ collectImagesFromArticle() で全画像 URL を取得
+               │ （読み取れなければ Media Viewer を開いて
+               │   collectAllImages() で取得）
                │ [複数URL送信]
                │ chrome.runtime.sendMessage()
                ↓
@@ -526,7 +519,7 @@ urlObj.searchParams.set('name', 'orig');
 
 ## バージョン情報
 
-- **現在のバージョン**: 0.2.2
+- **現在のバージョン**: 0.2.3
 - **Manifest Version**: 3
 - **対応ブラウザ**: Chrome（MV3対応）
 
