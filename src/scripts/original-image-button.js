@@ -136,6 +136,46 @@ const collectAllImages = async () => {
   return images;
 };
 
+// ダイアログ内の全画像をオリジナルサイズで新規タブに開き、ダイアログを閉じる
+const openOriginalImages = async () => {
+  // 画像を収集
+  const imageUrls = await collectAllImages();
+
+  if (imageUrls.length === 0) {
+    console.warn('[porphyrio] no images collected');
+    return;
+  }
+
+  console.log('[porphyrio] opening original images, total:', imageUrls.length);
+
+  // 各画像URLに name=orig を追加して新規タブで開く
+  imageUrls.forEach(url => {
+    const originalUrl = setOriginalParam(url);
+
+    if (originalUrl) {
+      console.log('[porphyrio] sending message to open:', originalUrl);
+
+      chrome.runtime.sendMessage({
+        action: 'openOriginalImage',
+        url: originalUrl
+      });
+    }
+  });
+
+  // 新規タブが作成されるまで待機してからダイアログを閉じる
+  console.log('[porphyrio] waiting for tabs to be created');
+  await new Promise(resolve => setTimeout(resolve, 500));
+
+  // 閉じるボタンをクリック
+  const closeBtn = document.querySelector('div[role="dialog"] button[aria-label="Close"]');
+  if (closeBtn) {
+    console.log('[porphyrio] clicking close button');
+    closeBtn.click();
+  } else {
+    console.warn('[porphyrio] close button not found');
+  }
+};
+
 const addOriginalImageButton = () => {
   console.log('[porphyrio] adding original image button');
 
@@ -167,43 +207,7 @@ const addOriginalImageButton = () => {
   button.addEventListener('click', async (ev) => {
     ev.preventDefault();
     console.log('[porphyrio] Original button clicked');
-
-    // 画像を収集
-    const imageUrls = await collectAllImages();
-
-    if (imageUrls.length === 0) {
-      console.warn('[porphyrio] no images collected');
-      return;
-    }
-
-    console.log('[porphyrio] opening original images, total:', imageUrls.length);
-
-    // 各画像URLに name=orig を追加して新規タブで開く
-    imageUrls.forEach(url => {
-      const originalUrl = setOriginalParam(url);
-
-      if (originalUrl) {
-        console.log('[porphyrio] sending message to open:', originalUrl);
-
-        chrome.runtime.sendMessage({
-          action: 'openOriginalImage',
-          url: originalUrl
-        });
-      }
-    });
-
-    // 新規タブが作成されるまで待機してからダイアログを閉じる
-    console.log('[porphyrio] waiting for tabs to be created');
-    await new Promise(resolve => setTimeout(resolve, 500));
-
-    // 閉じるボタンをクリック
-    const closeBtn = document.querySelector('div[role="dialog"] button[aria-label="Close"]');
-    if (closeBtn) {
-      console.log('[porphyrio] clicking close button');
-      closeBtn.click();
-    } else {
-      console.warn('[porphyrio] close button not found');
-    }
+    await openOriginalImages();
   });
 
   document.body.append(container);
@@ -218,8 +222,128 @@ const removeOriginalImageButton = () => {
   }
 };
 
+// ---- TL / ポスト画面のアクションバーに置くオリジナル画像ボタン ----
+
+const POST_BUTTON_CLASS = 'porphyrio-post-original';
+
+// Material Symbols Outlined "preview" (FILL 0, wght 400, GRAD 0, opsz 24)
+const PREVIEW_ICON_PATH = 'M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-480H200v480Zm280-80q-82 0-146.5-44.5T240-440q29-71 93.5-115.5T480-600q82 0 146.5 44.5T720-440q-29 71-93.5 115.5T480-280Zm0-60q56 0 102-26.5t72-73.5q-26-47-72-73.5T480-540q-56 0-102 26.5T306-440q26 47 72 73.5T480-340Zm0-100Zm0 60q25 0 42.5-17.5T540-440q0-25-17.5-42.5T480-500q-25 0-42.5 17.5T420-440q0 25 17.5 42.5T480-380Z';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+// ブックマークボタン（未ブックマーク／ブックマーク済み、英語／日本語UI）
+const findBookmarkButton = (article) =>
+  Array.from(article.querySelectorAll('button[aria-label]')).find(b => {
+    const label = b.getAttribute('aria-label');
+    return label.includes('Bookmark') || label.includes('ブックマーク');
+  });
+
+// ダイアログ（Media Viewer）が開いて画像が読み込まれるまで待つ
+const waitForMediaDialog = async (timeoutMs = 5000) => {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const dialog = document.querySelector('div[role="dialog"]');
+    if (dialog && isPhotoPage() && dialog.querySelector('img[src*="pbs.twimg.com/media/"]')) {
+      return dialog;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return null;
+};
+
+const createPostButton = (bookmarkButton) => {
+  // アイコンのみのボタン（ブックマークの右隣にある Share ボタン）の見た目をそのまま借りる
+  // 2026-12時点: button.x-engagement-button > span.x-engagement-pill > svg
+  //   TL:         pill が h-9 w-9 / アイコン 18.75px
+  //   ポスト画面: pill が h-10 w-10 / アイコン 20px
+  const row = bookmarkButton.closest('div.flex.shrink-0') || bookmarkButton.parentElement;
+  const bookmarkWrapper = Array.from(row.children).find(c => c.contains(bookmarkButton));
+  const template = bookmarkWrapper.nextElementSibling?.matches('button')
+    ? bookmarkWrapper.nextElementSibling
+    : bookmarkButton;
+  const templatePill = template.querySelector('span');
+
+  // ブックマークボタンと同じラッパー（TL では狭い幅で非表示になる @max-[290px]:hidden）で包む
+  const wrapper = document.createElement('div');
+  wrapper.className = bookmarkWrapper === bookmarkButton ? '' : bookmarkWrapper.className;
+  wrapper.classList.add(POST_BUTTON_CLASS);
+
+  const button = wrapper.appendChild(document.createElement('button'));
+  button.type = 'button';
+  button.className = template.className;
+  button.setAttribute('aria-label', 'Show original images');
+  button.title = 'Show original images';
+
+  const pill = button.appendChild(document.createElement('span'));
+  pill.className = templatePill ? templatePill.className : '';
+
+  const svg = pill.appendChild(document.createElementNS(SVG_NS, 'svg'));
+  svg.setAttribute('viewBox', '0 -960 960 960');
+  svg.setAttribute('fill', 'currentColor');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = svg.appendChild(document.createElementNS(SVG_NS, 'path'));
+  path.setAttribute('d', PREVIEW_ICON_PATH);
+
+  button.addEventListener('click', async (ev) => {
+    // ポスト本体のクリック（ポスト画面への遷移）を発火させない
+    ev.preventDefault();
+    ev.stopPropagation();
+    console.log('[porphyrio] post original button clicked');
+
+    // ポストの画像をクリックして Media Viewer を開く
+    // （article 要素は再利用されることがあるため、クリック時点の画像リンクを探す）
+    const photoLink = button.closest('article')?.querySelector('a[href*="/photo/"]');
+    if (!photoLink) {
+      console.warn('[porphyrio] photo link not found');
+      return;
+    }
+    photoLink.click();
+    const dialog = await waitForMediaDialog();
+    if (!dialog) {
+      console.warn('[porphyrio] media dialog did not open');
+      return;
+    }
+    await openOriginalImages();
+  });
+
+  row.insertBefore(wrapper, bookmarkWrapper);
+};
+
+const addPostButtons = () => {
+  document.querySelectorAll('article').forEach(article => {
+    // 画像付きのポストのみ（動画のみのポストは /photo/ リンクを持たない）
+    const hasPhoto = article.querySelector('a[href*="/photo/"]') !== null;
+    const existing = article.querySelector(`.${POST_BUTTON_CLASS}`);
+    if (existing) {
+      // article 要素が画像なしのポストに再利用された場合は取り除く
+      if (!hasPhoto) {
+        existing.remove();
+      }
+      return;
+    }
+    if (!hasPhoto) {
+      return;
+    }
+    const bookmarkButton = findBookmarkButton(article);
+    if (!bookmarkButton) {
+      return;
+    }
+    createPostButton(bookmarkButton);
+  });
+};
+
 // DOM の変更を監視して、dialog の追加・削除に対応
+let postButtonsScheduled = false;
 const observer = new MutationObserver(() => {
+  // アクションバーのボタン追加（変更が続いても 1 フレームに 1 回だけ走査する）
+  if (!postButtonsScheduled) {
+    postButtonsScheduled = true;
+    requestAnimationFrame(() => {
+      postButtonsScheduled = false;
+      addPostButtons();
+    });
+  }
+
   const dialog = document.querySelector('div[role="dialog"]');
   const button = document.querySelector('.porphyrio-original');
   const isPhotoPageNow = isPhotoPage();
