@@ -27,6 +27,7 @@ Claude Project          Claude Code                          人
                          └→ PR 作成 ─────────────────────→ 手動検証・レビュー
                                                            ├ マージ可否を判断（Rebase and Merge）
                                                            └ Issue クローズ可否を判断
+                         マージ後: ブランチ削除・main 最新化 ←┘
 ```
 
 ### 1. Issue 登録（Claude Project）
@@ -77,6 +78,29 @@ PR の本文には次を書きます（[.github/pull_request_template.md](.githu
 - マージ・Issue のクローズはどちらも人に確認してから行う。エージェントは「マージしてよいか」「Issue を閉じてよいか」を尋ね、明確な了承を得てから実行する
   - `gh pr merge <番号> --rebase`
 - `Closes #<番号>` でマージ時に Issue が自動で閉じるため、マージの確認時に「Issue #<番号> も閉じます」と併せて伝える
+
+### 5. マージ後の後片付け（Claude Code）
+
+マージしたら、作業ブランチを削除して `main` を最新にします。
+
+1. PR がマージされたことを確認する
+   ```
+   gh pr view <番号> --json state -q .state   # MERGED であること
+   ```
+2. `main` に切り替えて最新化する
+   ```
+   git switch main
+   git pull --ff-only origin main
+   ```
+3. 作業ブランチを削除する（リモートとローカル）
+   ```
+   git push origin --delete <ブランチ名>
+   git branch -D <ブランチ名>
+   git fetch --prune
+   ```
+   - Rebase and Merge ではコミットのハッシュが変わるため、`git branch -d` はマージ済みと判定できずに失敗する。手順 1 で `MERGED` を確認したうえで `-D` を使う
+   - `gh pr merge --delete-branch` などで既に削除されている場合は、その手順は飛ばしてよい
+4. `git log --oneline -3` で、マージした変更が `main` に入っていることを確認する
 
 ## バージョン
 
