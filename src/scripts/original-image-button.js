@@ -82,8 +82,9 @@ const elementText = (el) => {
 // URL の /{screenName}/status/{postId}/photo/{n} からポストを特定し、
 // ページ上の該当ポスト（article）から表示名と本文を読み取る
 // ポストの URL・投稿者・日時は URL と ID から求めるため、DOM の構造が変わっても記録できる
-const capturePostInfo = () => {
-  const m = window.location.pathname.match(/^\/([^/]+)\/status\/(\d+)/);
+// pathname を省略したときは現在の URL を使う（TL から直接開くときは画像リンクの href から求めたパスを渡す）
+const capturePostInfo = (pathname = window.location.pathname) => {
+  const m = pathname.match(/^\/([^/]+)\/status\/(\d+)/);
   if (!m) {
     return null;
   }
@@ -232,20 +233,8 @@ const collectAllImages = async () => {
   return images;
 };
 
-// ダイアログ内の全画像をオリジナルサイズで新規タブに開き、ダイアログを閉じる
-const openOriginalImages = async () => {
-  // 元ポスト情報（スライドを進める前の URL から読み取る）
-  const post = capturePostInfo();
-  console.log('[porphyrio] post info:', post);
-
-  // 画像を収集
-  const images = await collectAllImages();
-
-  if (images.length === 0) {
-    console.warn('[porphyrio] no images collected');
-    return;
-  }
-
+// 画像（{ src, index }）をオリジナルサイズで新規タブに開く
+const sendOpenOriginalImages = (images, post) => {
   console.log('[porphyrio] opening original images, total:', images.length);
 
   // 各画像URLに name=orig を追加して新規タブで開く
@@ -263,6 +252,23 @@ const openOriginalImages = async () => {
       });
     }
   });
+};
+
+// ダイアログ内の全画像をオリジナルサイズで新規タブに開き、ダイアログを閉じる
+const openOriginalImages = async () => {
+  // 元ポスト情報（スライドを進める前の URL から読み取る）
+  const post = capturePostInfo();
+  console.log('[porphyrio] post info:', post);
+
+  // 画像を収集
+  const images = await collectAllImages();
+
+  if (images.length === 0) {
+    console.warn('[porphyrio] no images collected');
+    return;
+  }
+
+  sendOpenOriginalImages(images, post);
 
   // 新規タブが作成されるまで待機してからダイアログを閉じる
   console.log('[porphyrio] waiting for tabs to be created');
@@ -354,6 +360,61 @@ const waitForMediaDialog = async (timeoutMs = 5000) => {
   return null;
 };
 
+// ポスト内のサムネイルから全画像の URL を読み取る
+// TL・ポスト画面ではポストの画像がすべて（2枚以上はカルーセルに）並び、各画像は /{screenName}/status/{postId}/photo/{n} のリンクに入っている
+// 読み取れたのが 1..N の連番で、動画を含まない場合のみ「全画像が揃った」とみなす
+// それ以外（動画を含む、画像が読み込まれていない等）は null を返し、Media Viewer を開く方法にフォールバックする
+const collectImagesFromArticle = (article, photoLink) => {
+  const m = photoLink.getAttribute('href').match(/^(\/[^/]+\/status\/\d+)\/photo\//);
+  if (!m) {
+    return null;
+  }
+  const postPath = m[1];
+  const prefix = `${postPath}/photo/`;
+  // 同じポストの画像リンクのみ（引用ポストの画像は postId が違う）
+  const links = Array.from(article.querySelectorAll('a[href*="/photo/"]'))
+    .filter(l => l.getAttribute('href').startsWith(prefix));
+
+  const byIndex = new Map();
+  for (const link of links) {
+    const index = Number(link.getAttribute('href').slice(prefix.length));
+    const img = link.querySelector('img[src*="pbs.twimg.com/media/"]');
+    if (!Number.isInteger(index) || index < 1 || !img) {
+      return null;
+    }
+    byIndex.set(index, img.getAttribute('src'));
+  }
+  if (byIndex.size === 0 || [...byIndex.keys()].some(i => i > byIndex.size)) {
+    return null; // 欠番がある（動画など画像以外のメディアが間にある）
+  }
+
+  // 2枚以上の画像は横スクロールのカルーセルに並ぶ（2026-12時点、画像リンクの共通の親がスライドの並び）
+  // 画像リンクを持たないスライド（動画・読み込み前のスライドなど）がある場合はフォールバックする
+  if (links.length > 1) {
+    let slides = links[0].parentElement;
+    while (slides !== article && !links.every(l => slides.contains(l))) {
+      slides = slides.parentElement;
+    }
+    if (Array.from(slides.children).some(slide => !links.some(l => slide.contains(l)))) {
+      return null;
+    }
+  }
+
+  // 動画を含む場合は、動画が最後にあると欠番にならないためフォールバックする
+  // 画像と同じポストの動画のみ見る（引用ポストは入れ子の article になるため、画像リンクに最も近い article で比べる）
+  const mediaArticle = photoLink.closest('article');
+  const hasVideo = Array.from(mediaArticle.querySelectorAll('video, [data-testid="videoPlayer"], a[href*="/video/"]'))
+    .some(v => v.closest('article') === mediaArticle);
+  if (hasVideo) {
+    return null;
+  }
+
+  return {
+    postPath,
+    images: [...byIndex.entries()].sort((a, b) => a[0] - b[0]).map(([index, src]) => ({ src, index }))
+  };
+};
+
 const createPostButton = (bookmarkButton) => {
   // アイコンのみのボタン（ブックマークの右隣にある Share ボタン）の見た目をそのまま借りる
   // 2026-12時点: button.x-engagement-button > span.x-engagement-pill > svg
@@ -393,13 +454,25 @@ const createPostButton = (bookmarkButton) => {
     ev.stopPropagation();
     console.log('[porphyrio] post original button clicked');
 
-    // ポストの画像をクリックして Media Viewer を開く
     // （article 要素は再利用されることがあるため、クリック時点の画像リンクを探す）
-    const photoLink = button.closest('article')?.querySelector('a[href*="/photo/"]');
+    const article = button.closest('article');
+    const photoLink = article?.querySelector('a[href*="/photo/"]');
     if (!photoLink) {
       console.warn('[porphyrio] photo link not found');
       return;
     }
+
+    // ポスト内から全画像の URL が読み取れる場合は、Media Viewer を開かずに直接開く
+    const collected = collectImagesFromArticle(article, photoLink);
+    if (collected) {
+      const post = capturePostInfo(collected.postPath);
+      console.log('[porphyrio] opening directly from post:', collected.images.length, post);
+      sendOpenOriginalImages(collected.images, post);
+      return;
+    }
+
+    // 読み取れない場合は、ポストの画像をクリックして Media Viewer を開く
+    console.log('[porphyrio] falling back to media viewer');
     photoLink.click();
     const dialog = await waitForMediaDialog();
     if (!dialog) {
