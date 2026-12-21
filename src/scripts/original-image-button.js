@@ -86,11 +86,22 @@ const collectAllImages = async () => {
     );
     console.log('[porphyrio] found image elements:', imageElements.length);
 
+    // 同じ画像でも読み込み中は name=medium → name=large のように src が変わるため、
+    // クエリを除いたパス（/media/{id}）で重複を判定する
     Array.from(imageElements).forEach(img => {
       const src = img.getAttribute('src');
-      if (src && !seen.has(src)) {
+      if (!src) {
+        return;
+      }
+      let key;
+      try {
+        key = new URL(src, location.href).pathname;
+      } catch (e) {
+        key = src;
+      }
+      if (!seen.has(key)) {
         images.push(src);
-        seen.add(src);
+        seen.add(key);
         console.log('[porphyrio] added image:', src);
       }
     });

@@ -157,6 +157,9 @@ collectAllImages() {
      - カルーセルあり: [role="listitem"] img[src*="pbs.twimg.com/media/"]
      - カルーセルなし（1枚画像）: dialog 内の img[src*="pbs.twimg.com/media/"]
   3. Set に格納（重複回避）
+     - 判定キーはクエリを除いたパス（/media/{id}）。読み込み中に src が
+       name=medium → name=large と変わるため、src 全体で判定すると同じ画像が2回入り、
+       1枚画像でも同じ画像のタブが2つ開いてしまう
   4. 取得済み画像数 < スライド数 の間、以下を繰り返す
      - スライド数 = [role="list"] > [role="listitem"] の数（カルーセルなしは 1）
      - button[aria-label="Next slide"] が無ければ終了
@@ -212,7 +215,7 @@ Close ボタン（div[role="dialog"] button[aria-label="Close"]）をクリッ�
 
 **重要な仕様**:
 - **URL チェック**: 表示条件として `/status/*/photo/*` パターンを確認
-- **Set で重複管理**: 同一 URL を複数回追加しない
+- **Set で重複管理**: 同一画像（`/media/{id}` が同じもの）を複数回追加しない
 - **500ms 待機** (collectAllImages内): X の SPA で DOM が更新されるまでの時間
 - **500ms 待機** (ダイアログ内): タブ作成完了を待ってからダイアログを閉じる
 - **最大20回制限**: 無限ループ防止（1ポストの画像は最大4枚だが余裕を持たせる）
