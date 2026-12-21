@@ -126,7 +126,7 @@ chrome.downloads.onChanged.addListener(async (delta) => {
   const [item] = await chrome.downloads.search({ id: delta.id });
   const now = Date.now();
   await putSavedImage(
-    { ...entry.image, filename: item ? item.filename : null, savedAt: now },
+    { ...entry.image, filename: item ? item.filename : null, downloadId: delta.id, savedAt: now },
     { ...entry.post, capturedAt: entry.post.capturedAt || now },
   );
   await chrome.storage.session.remove(`ctx:${entry.mediaId}`);

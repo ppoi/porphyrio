@@ -1,4 +1,4 @@
-import { countImages, listImages, searchImages } from './db.js';
+import { countImages, listImages, searchImages, setImageDownloadId } from './db.js';
 import { generateThumbnail, loadThumbnail, mediaUrl } from './thumbnail.js';
 
 // 保存履歴ページ
@@ -85,6 +85,75 @@ const showThumbnail = async (img, image, signal) => {
   runThumbQueue();
 };
 
+// 保存パスからディレクトリ部分を除いたファイル名（Windows の \ と / の両方を区切りとみなす）
+const baseName = (path) => (path ? path.split(/[\\/]/).pop() : '');
+
+// 保存したファイルが見つからなかった記録（仮想スクロールでカードを作り直しても表示を保つため）
+const missingFiles = new Set();
+
+// 記録に対応する Chrome のダウンロード履歴を探す
+//   downloadId があればそれで引く（ID が再利用されていることを考えて、パスが一致するかも確かめる）
+//   なければ（0.2.4 より前の記録）保存パスで引く
+const findDownload = async (image) => {
+  if (image.downloadId != null) {
+    const [item] = await chrome.downloads.search({ id: image.downloadId });
+    if (item && (!image.filename || item.filename === image.filename)) {
+      return item;
+    }
+  }
+  if (!image.filename) {
+    return null;
+  }
+  const found = await chrome.downloads.search({ filename: image.filename, orderBy: ['-startTime'] });
+  return found.find(i => i.state === 'complete' && i.exists) || found[0] || null;
+};
+
+// 保存したファイルを選択した状態で、保存先フォルダを開く。開けたら true
+// ファイルが見つからないときは Downloads フォルダを開き、false を返す
+// #17（File System Access API）で Downloads 以外に保存するようになったら、この関数の中身を差し替える
+const showSavedFile = async (image) => {
+  const item = await findDownload(image);
+  if (!item || item.state !== 'complete' || !item.exists) {
+    console.log('[porphyrio] saved file not found', image.mediaId, image.filename, item);
+    chrome.downloads.showDefaultFolder();
+    return false;
+  }
+  if (image.downloadId !== item.id) {
+    image.downloadId = item.id;
+    await setImageDownloadId(image.mediaId, item.id);
+    console.log('[porphyrio] downloadId recorded', image.mediaId, item.id);
+  }
+  chrome.downloads.show(item.id);
+  return true;
+};
+
+const setMissing = (card, missing) => {
+  card.classList.toggle('missing', missing);
+};
+
+const createFolderLink = (image) => {
+  const link = el('a', { href: '#', textContent: 'フォルダ', title: '保存先フォルダを開く' });
+  link.addEventListener('click', async (ev) => {
+    ev.preventDefault();
+    let found = false;
+    try {
+      found = await showSavedFile(image);
+    } catch (e) {
+      console.log('[porphyrio] show saved file error', image.mediaId, e);
+    }
+    if (found) {
+      missingFiles.delete(image.mediaId);
+    } else {
+      missingFiles.add(image.mediaId);
+    }
+    const card = link.closest('.card');
+    if (card) {
+      setMissing(card, !found);
+    }
+  });
+  return link;
+};
+
 const createCard = (image) => {
   const post = image.post || {};
   const thumb = el('img', { alt: '' });
@@ -103,13 +172,17 @@ const createCard = (image) => {
       ]),
       el('div', { className: 'dates', textContent: `投稿 ${formatDate(post.postedAt)}` }),
       el('div', { className: 'dates', textContent: `保存 ${formatDate(image.savedAt)}` }),
+      image.filename ? el('div', { className: 'filename', textContent: baseName(image.filename) }) : '',
+      el('div', { className: 'missing-note', textContent: 'ファイルが見つかりません' }),
       el('div', { className: 'text', textContent: post.text || '' }),
     ]),
     el('div', { className: 'links' }, [
       post.url ? el('a', { href: post.url, target: '_blank', rel: 'noopener', textContent: 'ポスト' }) : '',
       el('a', { href: mediaUrl(image, 'orig'), target: '_blank', rel: 'noopener', textContent: '画像' }),
+      image.filename || image.downloadId != null ? createFolderLink(image) : '',
     ]),
   ]);
+  setMissing(card, missingFiles.has(image.mediaId));
   card.thumbController = controller;
   return card;
 };
