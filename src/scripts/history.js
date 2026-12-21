@@ -1,4 +1,5 @@
 import { countImages, listImages, searchImages } from './db.js';
+import { generateThumbnail, loadThumbnail, mediaUrl } from './thumbnail.js';
 
 // 保存履歴ページ
 // 年間約 10 万件を前提に、全件を一度に読み込まない・全件を DOM にしない作りにしている
@@ -29,8 +30,6 @@ const rendered = new Map(); // index → card 要素
 const dateFormat = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
 const formatDate = (ms) => (ms == null ? '-' : dateFormat.format(new Date(ms)));
 
-const mediaUrl = (image, name) => `https://pbs.twimg.com/media/${image.mediaId}?format=${image.ext}&name=${name}`;
-
 const el = (tag, props = {}, children = []) => {
   const node = document.createElement(tag);
   Object.assign(node, props);
@@ -38,13 +37,63 @@ const el = (tag, props = {}, children = []) => {
   return node;
 };
 
+// 縮小版がない記録の縮小版作りは、同時に THUMB_CONCURRENCY 件まで。画面外に出たカードの分は始める前に取りやめる
+const THUMB_CONCURRENCY = 3;
+const thumbQueue = [];
+const thumbInFlight = new Set();
+let thumbRunning = 0;
+
+const runThumbQueue = () => {
+  while (thumbRunning < THUMB_CONCURRENCY && thumbQueue.length > 0) {
+    const { image, signal } = thumbQueue.shift();
+    if (signal.aborted || thumbInFlight.has(image.mediaId)) {
+      continue;
+    }
+    thumbRunning++;
+    thumbInFlight.add(image.mediaId);
+    generateThumbnail(image)
+      .catch(e => console.log('[porphyrio] thumbnail error', image.mediaId, e))
+      .finally(() => {
+        thumbRunning--;
+        thumbInFlight.delete(image.mediaId);
+        runThumbQueue();
+      });
+  }
+};
+
+// 縮小版があれば表示する。なければ X の name=thumb を表示し、裏で縮小版を作って記録する
+const showThumbnail = async (img, image, signal) => {
+  let blob = null;
+  try {
+    blob = await loadThumbnail(image);
+  } catch (e) {
+    console.log('[porphyrio] thumbnail load error', image.mediaId, e);
+  }
+  if (signal.aborted) {
+    return;
+  }
+  if (blob) {
+    const url = URL.createObjectURL(blob);
+    const revoke = () => URL.revokeObjectURL(url);
+    img.addEventListener('load', revoke, { once: true });
+    img.addEventListener('error', revoke, { once: true });
+    img.src = url;
+    return;
+  }
+  img.src = mediaUrl(image, 'thumb');
+  thumbQueue.push({ image, signal });
+  runThumbQueue();
+};
+
 const createCard = (image) => {
   const post = image.post || {};
-  const thumb = el('img', { loading: 'lazy', alt: '', src: mediaUrl(image, 'thumb') });
-  // 元ポストが削除されるとサムネイルを取得できないため、枠だけ残す
+  const thumb = el('img', { alt: '' });
+  // 縮小版がなく、元ポストも削除されているとサムネイルを表示できないため、枠だけ残す
   thumb.addEventListener('error', () => thumb.classList.add('broken'));
+  const controller = new AbortController();
+  showThumbnail(thumb, image, controller.signal);
 
-  return el('div', { className: 'card', title: image.filename || '' }, [
+  const card = el('div', { className: 'card', title: image.filename || '' }, [
     el('a', { className: 'thumb', href: mediaUrl(image, 'orig'), target: '_blank', rel: 'noopener' }, [thumb]),
     el('div', { className: 'body' }, [
       el('div', { className: 'author' }, [
@@ -61,6 +110,14 @@ const createCard = (image) => {
       el('a', { href: mediaUrl(image, 'orig'), target: '_blank', rel: 'noopener', textContent: '画像' }),
     ]),
   ]);
+  card.thumbController = controller;
+  return card;
+};
+
+// カードを外す。縮小版の読み込み・作成待ちも取りやめる
+const removeCard = (card) => {
+  card.thumbController.abort();
+  card.remove();
 };
 
 const layout = () => {
@@ -83,7 +140,7 @@ const render = () => {
   // 範囲外のカードを外す
   for (const [index, card] of rendered) {
     if (index < first || index > last) {
-      card.remove();
+      removeCard(card);
       rendered.delete(index);
     }
   }
@@ -160,7 +217,7 @@ const reload = async () => {
   items = [];
   hasMore = false;
   for (const card of rendered.values()) {
-    card.remove();
+    removeCard(card);
   }
   rendered.clear();
   window.scrollTo(0, 0);

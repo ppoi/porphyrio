@@ -1,4 +1,5 @@
 import { getImage, putSavedImage } from './db.js';
+import { generateThumbnail } from './thumbnail.js';
 
 console.log('[porphyrio] worker.js loaded');
 
@@ -139,6 +140,13 @@ chrome.downloads.onChanged.addListener(async (delta) => {
         chrome.tabs.remove(entry.tabId).catch(() => {});
       }, 1000);
     }
+  }
+
+  // 履歴ページ用の縮小版を作る。失敗しても、履歴ページで表示したときに作り直す
+  try {
+    await generateThumbnail(entry.image);
+  } catch (e) {
+    console.log('[porphyrio] thumbnail error', entry.mediaId, e);
   }
 });
 
