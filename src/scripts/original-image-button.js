@@ -55,6 +55,88 @@ const currentPhotoIndex = () => {
   return m ? m[1] : null;
 };
 
+// ---- 元ポスト情報の読み取り ----
+
+// ポスト ID（Snowflake）から投稿日時（ミリ秒）を求める
+const TWITTER_EPOCH = 1288834974657n;
+const postedAtFromId = (postId) => {
+  try {
+    return Number((BigInt(postId) >> 22n) + TWITTER_EPOCH);
+  } catch (e) {
+    return null;
+  }
+};
+
+// 本文要素をテキストにする（短縮表示のリンクは title の元 URL、絵文字画像は alt に置き換える）
+const elementText = (el) => {
+  const clone = el.cloneNode(true);
+  clone.querySelectorAll('a[title]').forEach(a => {
+    a.textContent = a.getAttribute('title');
+  });
+  clone.querySelectorAll('img[alt]').forEach(img => {
+    img.replaceWith(document.createTextNode(img.getAttribute('alt')));
+  });
+  return clone.textContent;
+};
+
+// URL の /{screenName}/status/{postId}/photo/{n} からポストを特定し、
+// ページ上の該当ポスト（article）から表示名と本文を読み取る
+// ポストの URL・投稿者・日時は URL と ID から求めるため、DOM の構造が変わっても記録できる
+const capturePostInfo = () => {
+  const m = window.location.pathname.match(/^\/([^/]+)\/status\/(\d+)/);
+  if (!m) {
+    return null;
+  }
+  const [, screenName, postId] = m;
+  const post = {
+    postId,
+    url: `https://x.com/${screenName}/status/${postId}`,
+    screenName,
+    displayName: null,
+    postedAt: postedAtFromId(postId),
+    text: null,
+    capturedAt: Date.now()
+  };
+
+  const statusPath = `/status/${postId}`;
+  const linksToPost = (node) =>
+    Array.from(node.querySelectorAll('a[href*="/status/"]')).some(l => l.getAttribute('href').includes(statusPath));
+  const articles = Array.from(document.querySelectorAll('article')).filter(linksToPost);
+
+  for (const article of articles) {
+    // 表示名: /{screenName} へのリンクのうち、@ で始まらないテキストを持つもの
+    if (post.displayName == null) {
+      const nameLink = Array.from(article.querySelectorAll('a[href]'))
+        .filter(a => a.getAttribute('href').toLowerCase() === `/${screenName.toLowerCase()}`)
+        .find(a => a.textContent.trim() && !a.textContent.trim().startsWith('@'));
+      if (nameLink) {
+        post.displayName = nameLink.textContent.trim();
+      }
+    }
+    // 本文: lang 属性を持つ要素のうち、引用ポストではなくこのポストに属するもの
+    // （最も近い「ポストへのリンクを含む祖先」に、このポストへのリンクがあるものをこのポストの本文とみなす）
+    if (post.text == null) {
+      const textEl = Array.from(article.querySelectorAll('[lang]')).find(el => {
+        for (let node = el.parentElement; node && node !== article.parentElement; node = node.parentElement) {
+          if (node.querySelector('a[href*="/status/"]')) {
+            return linksToPost(node);
+          }
+        }
+        return false;
+      });
+      if (textEl) {
+        post.text = elementText(textEl).trim();
+      }
+    }
+  }
+  if (post.text == null) {
+    // 画像のみのポストでは本文がない
+    console.warn('[porphyrio] post text not found:', postId);
+    post.text = '';
+  }
+  return post;
+};
+
 const collectAllImages = async () => {
   console.log('[porphyrio] starting to collect all images');
 
@@ -90,6 +172,9 @@ const collectAllImages = async () => {
     // クエリを除いたパス（/media/{id}）で重複を判定する
     Array.from(imageElements).forEach(img => {
       const src = img.getAttribute('src');
+      // ポスト内の何枚目か（スライドの位置。1枚画像は 1）
+      const item = img.closest('[role="listitem"]');
+      const index = item ? Array.from(item.parentElement.children).indexOf(item) + 1 : 1;
       if (!src) {
         return;
       }
@@ -100,7 +185,7 @@ const collectAllImages = async () => {
         key = src;
       }
       if (!seen.has(key)) {
-        images.push(src);
+        images.push({ src, index });
         seen.add(key);
         console.log('[porphyrio] added image:', src);
       }
@@ -149,26 +234,32 @@ const collectAllImages = async () => {
 
 // ダイアログ内の全画像をオリジナルサイズで新規タブに開き、ダイアログを閉じる
 const openOriginalImages = async () => {
-  // 画像を収集
-  const imageUrls = await collectAllImages();
+  // 元ポスト情報（スライドを進める前の URL から読み取る）
+  const post = capturePostInfo();
+  console.log('[porphyrio] post info:', post);
 
-  if (imageUrls.length === 0) {
+  // 画像を収集
+  const images = await collectAllImages();
+
+  if (images.length === 0) {
     console.warn('[porphyrio] no images collected');
     return;
   }
 
-  console.log('[porphyrio] opening original images, total:', imageUrls.length);
+  console.log('[porphyrio] opening original images, total:', images.length);
 
   // 各画像URLに name=orig を追加して新規タブで開く
-  imageUrls.forEach(url => {
-    const originalUrl = setOriginalParam(url);
+  images.forEach(({ src, index }) => {
+    const originalUrl = setOriginalParam(src);
 
     if (originalUrl) {
       console.log('[porphyrio] sending message to open:', originalUrl);
 
       chrome.runtime.sendMessage({
         action: 'openOriginalImage',
-        url: originalUrl
+        url: originalUrl,
+        index,
+        post
       });
     }
   });

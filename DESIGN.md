@@ -20,11 +20,20 @@
 
 ### 画像ダウンロード
 - `https://pbs.twimg.com/media/*` のページにアクセスすると、画像上部にコントロールバーが表示されます
-- **SAVE ボタン**: 表示されている画像をダウンロードします（ダウンロード保存ダイアログが表示されます）
+- **SAVE ボタン**: 表示されている画像を `Downloads/porphyrio/{投稿者}/{ポストID}_{n}.{拡張子}` に保存します（保存ダイアログは表示しません）
+  - 保存済みの画像は「SAVED」と表示し、2 度保存しません
+  - 元ポストが分からない画像（Original ボタンを経由せずに画像 URL を開いた場合など）では表示しません
 - **CLOSE ボタン**: 現在のタブを閉じます
 - **ダブルクリック保存**: 画像上でダブルクリックすると SAVE ボタンと同じ動作でダウンロードします
 - **自動タブクローズ機能**: チェックボックスで有効/無効を切り替え可能です
-  - 有効時: ダウンロード完了後、他にタブが開いている場合は当該タブを自動クローズ
+  - 有効時: 保存完了後、送信元ウィンドウに他のタブがある場合は当該タブを自動クローズ
+
+### 保存履歴
+- 保存した画像ごとに、元ポストの情報（ポストの URL、投稿者、投稿日時、本文）を IndexedDB に記録します
+- ポップアップの **保存履歴** ボタンで履歴ページ（`history.html`）を開きます
+  - 保存日の新しい順にサムネイル・投稿者・投稿日時・保存日時・本文を表示し、ポストとオリジナル画像へのリンクを付けます
+  - 投稿者・本文（表示名を含む）・保存日で絞り込めます
+- 規模は年間約 10 万件を前提としています（下記「保存履歴の規模」）
 
 
 ## アーキテクチャ
@@ -44,11 +53,14 @@
 **権限**:
 - `downloads`: 画像ダウンロード機能に必要
 - `tabs`: タブ操作（作成・削除）に必要
+- `storage`: 保存前の元ポスト情報・保存中のダウンロードを `chrome.storage.session` に一時保存するために必要
+- `unlimitedStorage`: 保存履歴（IndexedDB）がブラウザの容量逼迫時に削除されないようにするため
 
 **リソース**:
-- **ポップアップ**: `popup.html`
+- **ポップアップ**: `popup.html`（`scripts/popup.js`）
+- **保存履歴ページ**: `history.html`（`scripts/history.js`）
 - **アイコン**: `icon.png`
-- **バックグラウンドワーカー**: `scripts/worker.js`
+- **バックグラウンドワーカー**: `scripts/worker.js`（ES モジュール。`scripts/db.js` を import する）
 
 **コンテンツスクリプト**:
 - `scripts/save-button.js` 
@@ -77,12 +89,22 @@
 | **ダブルクリック** | 画像上で実行 | SAVE ボタンと同じ動作でダウンロード |
 | **チェックボックス** | ON/OFF | タブ自動クローズ機能の有効/無効を制御 |
 
+**画像の状態**（読み込み時に `getImageStatus` でワーカーに問い合わせる）:
+
+| 状態 | SAVE ボタン | 条件 |
+|------|------|------|
+| `loading` | 押せない | 問い合わせ中 |
+| `unsaved` | `SAVE` | 未保存で、元ポスト情報がある |
+| `saving` | `SAVING`（押せない） | 保存中（ワーカーから `imageSaved` / `imageSaveFailed` を受けて変わる） |
+| `saved` | `SAVED`（押せない） | 保存履歴にある |
+| `unavailable` | 非表示 | 未保存で、元ポスト情報がない。ダブルクリック保存も無効 |
+
 **処理フロー**:
 ```
-1. コンテンツスクリプトが img 要素を取得
-2. SAVEボタン/ダブルクリック時に chrome.runtime.sendMessage() 実行
-3. バックグラウンドワーカーがダウンロード処理を実行
-4. チェックボックスが有効 && 複数タブ開放中 → タブ自動クローズ
+1. 画像 ID（/media/{id}）で保存状態を問い合わせる
+2. SAVEボタン/ダブルクリック時に chrome.runtime.sendMessage({ action: 'saveImage', imageUrl, closeTab })
+3. バックグラウンドワーカーがダウンロードし、完了時に保存履歴へ記録
+4. 完了通知（imageSaved）で SAVED 表示。チェックボックスが有効 && 送信元ウィンドウに他のタブあり → タブ自動クローズ
 ```
 
 **スタイル**:
@@ -237,64 +259,130 @@ Close ボタン（div[role="dialog"] button[aria-label="Close"]）をクリッ�
 
 **機能**: バックグラウンド処理（ServiceWorker）
 
-**メッセージリスナー**:
+**メッセージ**（`message.action` で振り分け。応答は `sendResponse` で非同期に返す）:
 
-```javascript
-chrome.runtime.onMessage.addListener(async (message, sender, senResponse) => {
-  if (message.action === 'openOriginalImage') {
-    // オリジナル画像表示処理
-  } else if (message.imageUrl) {
-    // 画像ダウンロード処理
-  }
-});
+| action | 送信元 | 内容 |
+|------|------|------|
+| `openOriginalImage` | original-image-button.js | `{ url, index, post }`。元ポスト情報を `ctx:{mediaId}` に一時保存し、新規タブで開く |
+| `getImageStatus` | save-button.js | `{ mediaId }` → `{ saved, saving, hasContext }` |
+| `saveImage` | save-button.js | `{ imageUrl, closeTab }` → `{ ok, reason }`。旧形式 `{ imageUrl }` も受け付ける |
+
+**`chrome.storage.session` のキー**（Service Worker は止まることがあるため、メモリではなくここに持つ）:
+- `ctx:{mediaId}`: Original ボタンで開いた画像の元ポスト情報 `{ post, index, ext }`。保存完了時に削除
+- `pending:{mediaId}`: 保存中の画像（二重保存の防止）
+- `dl:{downloadId}`: 保存中のダウンロードと記録する内容、送信元タブ
+
+**処理タイプ1: 画像の保存** (`saveImage`)
+
 ```
-
-**処理タイプ1: 画像ダウンロード** (`message.imageUrl`)
-
-```
-[メッセージ受信: { imageUrl: "...", closeTab: true }]
+[メッセージ受信: { action: 'saveImage', imageUrl, closeTab }]
+  ↓
+保存済み（IndexedDB）または保存中（pending）？ → YES: 保存しない（reason: saved / saving）
+元ポスト情報（ctx）がない？                    → YES: 保存しない（reason: no-context）
   ↓
 chrome.downloads.download({
-  url: message.imageUrl,
-  saveAs: true  // ダウンロードダイアログを表示
+  url, filename: 'porphyrio/{screenName}/{postId}_{index}.{ext}',
+  saveAs: false, conflictAction: 'uniquify'
 })
   ↓
-ダウンロード成功？
-  ├─ YES:
-  │   ├─ message.closeTab === true?
-  │   │   └─ YES: 2秒待機 → 送信元タブを削除
-  │   └─ NO: 何もしない
-  └─ NO: エラーログ出力
+chrome.downloads.onChanged
+  ├─ complete: 実際のファイルパスを取得 → images / posts に記録 → タブに imageSaved を通知
+  │            → closeTab && 送信元ウィンドウに他のタブあり → 2 秒後に送信元タブを削除
+  └─ interrupted: 記録しない → タブに imageSaveFailed を通知
 ```
 
-**処理タイプ2: オリジナル画像表示** (`message.action === 'openOriginalImage'`)
+**処理タイプ2: オリジナル画像表示** (`openOriginalImage`)
 
 ```
-[メッセージ受信: { action: 'openOriginalImage', url: "...?name=orig" }]
+[メッセージ受信: { action: 'openOriginalImage', url: "...?name=orig", index, post }]
   ↓
-chrome.tabs.create({
-  url: message.url,
-  active: false  // バックグラウンドで開く
-})
+chrome.storage.session に ctx:{mediaId} = { post, index, ext } を保存
   ↓
-[新規タブ作成完了]
+chrome.tabs.create({ url: message.url, active: false })
 ```
 
 **タブ自動クローズの仕様**:
 - 条件:
   1. `message.closeTab === true`
-  2. 複数タブが開いている（閉じた後に1つ以上残る）
+  2. 送信元タブのウィンドウに他のタブがある（保存開始時点で数える）
   3. 送信元タブが存在
 - 動作:
-  - ダウンロード完了後 **2秒待機**
+  - ダウンロード**完了**後 **2秒待機**（保存済み表示を確認できるようにするため）
   - その後タブを削除
-  - 理由: ダウンロード完了のタイミングを確保するため
 
 **複数タブ作成**:
 - コンテンツスクリプトから複数の `message` を受け取った場合、各 URL ごとに新規タブを作成
 
 **デバッグ機能**:
 - コンソールログ出力: `[porphyrio]` プレフィックス付き
+
+---
+
+### 元ポスト情報の読み取り（`original-image-button.js` の `capturePostInfo()`）
+
+Original ボタン（アクションバーのボタンを含む）を押した時点で読み取り、`openOriginalImage` に付けて送る。
+
+| 項目 | 取得元 |
+|------|------|
+| `postId`, `screenName`, `url` | URL の `/{screenName}/status/{postId}/photo/{n}` |
+| `postedAt` | ポスト ID（Snowflake）から算出: `(id >> 22) + 1288834974657` ミリ秒 |
+| `displayName` | 該当ポストの `article` 内で `/{screenName}` へのリンクのうち、`@` で始まらないテキスト |
+| `text` | 該当ポストの `article` 内の `[lang]` 要素。引用ポストの本文を除くため、「最も近い `/status/` リンクを含む祖先」にこのポストへのリンクがあるものを選ぶ。短縮リンクは `title` の元 URL、絵文字画像は `alt` に置き換える |
+| `index`（画像ごと） | カルーセルの `[role="listitem"]` の位置（1枚画像は 1） |
+
+- 該当ポストの `article` は、`a[href*="/status/{postId}"]` を含む `article`（TL・ポスト画面・Media Viewer の背後）
+- 本文が見つからない場合（画像のみのポスト）は空文字で記録する
+- TL で「さらに表示」で省略されている長いポストは、表示されている部分のみ記録される
+
+---
+
+### `scripts/db.js`
+
+保存履歴の IndexedDB アクセス。Service Worker と履歴ページで共用する ES モジュール。
+
+**DB**: `porphyrio`（version 1）
+
+| ストア | キー | 項目 | インデックス |
+|------|------|------|------|
+| `images` | `mediaId` | `postId`, `index`, `ext`, `filename`（実際の保存パス）, `savedAt` | `postId`, `savedAtMediaId`（`[savedAt, mediaId]`） |
+| `posts` | `postId` | `url`, `screenName`, `displayName`, `postedAt`, `text`, `capturedAt` | `screenName`, `postedAt` |
+
+- 1 ポストに複数画像があるため、本文などはポスト単位で持つ
+- サムネイル画像は保存しない（履歴ページでは `?name=thumb` を X から読み込む）
+
+**関数**:
+- `getImage(mediaId)` / `getPost(postId)`
+- `putSavedImage(image, post)`: 画像とポストを 1 トランザクションで記録
+- `countImages({ savedFrom, savedTo })`: 件数（保存日の範囲指定可）
+- `listImages({ limit, after, savedFrom, savedTo })`: 保存日の新しい順に `limit` 件。`after` に前ページ最後の `{ savedAt, mediaId }` を渡すと続き（`savedAtMediaId` インデックスのカーソル）
+- `searchImages({ screenName, keyword, savedFrom, savedTo })`: 投稿者（`screenName` インデックス、一致しなければ大文字小文字を無視して全件）・本文／表示名キーワード（`posts` の全件走査）で絞り込み、該当分をすべて返す
+
+---
+
+### `history.html` / `scripts/history.js`
+
+保存履歴ページ。
+
+- 絞り込みなし: `listImages()` で 100 件ずつ、末尾付近までスクロールしたら続きを読み込む
+- 絞り込みあり（投稿者・キーワード）: `searchImages()` で該当分をまとめて読み込む
+- 保存日のみの絞り込み: `listImages()` の範囲指定でページング
+- 表示は仮想スクロール: 固定サイズ（220×340px）のカードを格子状に並べ、見えている行と前後 2 行だけを DOM に置く
+
+### 保存履歴の規模
+
+年間約 10 万件を前提とする。10 万件のテストデータでの計測（2026-12）:
+
+| 項目 | 結果 |
+|------|------|
+| IndexedDB の使用量 | 約 110MB |
+| 全件数 | 3ms |
+| 最初の 100 件 | 13ms |
+| 投稿者で絞り込み | 36ms |
+| 本文キーワード検索（全件走査） | 約 0.7 秒 |
+| 履歴ページの DOM 上のカード数 | 約 36 枚（件数によらない） |
+
+- 本文検索が遅くなった場合は n-gram などの索引を検討する
+- 保存先フォルダは投稿者ごと。特定の投稿者に偏ると 1 フォルダのファイル数が多くなる
 
 ---
 
@@ -338,20 +426,22 @@ chrome.tabs.create({
                │ [ダブルクリック]
                │
                │ chrome.runtime.sendMessage()
-               │ { imageUrl: "...", closeTab: true }
+               │ { action: 'saveImage', imageUrl, closeTab }
                ↓
 ┌──────────────────────────────┐
 │ バックグラウンドワーカー     │
 │ (worker.js)                  │
+│ 保存済み・元ポスト情報を確認 │
 │ chrome.downloads.download()  │
 └──────────────┬───────────────┘
+               │ chrome.downloads.onChanged
+               ├─ [complete]
+               │   ├─ IndexedDB（images / posts）に記録
+               │   ├─ タブに imageSaved を通知 → SAVED 表示
+               │   └─ closeTab && 他のタブあり → 2秒待機 → タブ削除
                │
-               ├─ [ダウンロード成功]
-               │   └─ closeTab === true?
-               │       └─ YES: 2秒待機 → タブ削除
-               │
-               └─ [ダウンロード失敗]
-                   └─ エラーログ出力
+               └─ [interrupted]
+                   └─ タブに imageSaveFailed を通知 → SAVE に戻す
 ```
 
 ---
@@ -403,7 +493,7 @@ urlObj.searchParams.set('name', 'orig');
 
 ## バージョン情報
 
-- **現在のバージョン**: 0.1.1
+- **現在のバージョン**: 0.2.0
 - **Manifest Version**: 3
 - **対応ブラウザ**: Chrome（MV3対応）
 
