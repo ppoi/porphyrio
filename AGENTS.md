@@ -129,6 +129,13 @@ PR の本文には次を書きます（[.github/pull_request_template.md](.githu
   - 実装されていない構想は書かない（Issue に書く）
 - **AGENTS.md**（このファイル）: 作業ルール。ルールが変わったら更新する
 
+## 改行コード
+
+- 改行コードは原則 LF とする。`.gitattributes` で強制しているので、`core.autocrlf` の設定は問わない
+  - エディタ向けに `.editorconfig` でも LF・末尾改行ありを指定している
+- 例外（CRLF）: `*.bat` / `*.cmd`（cmd.exe が LF だと誤動作することがあるため）。現在、該当するファイルはない
+- CRLF が必要なファイルを新たに追加するときは、`.gitattributes`・`.editorconfig` とこの節の例外の一覧を同じ PR で更新する
+
 ## リポジトリ構成
 
 ```
@@ -144,6 +151,7 @@ src/                  拡張機能本体（chrome://extensions で「パッケ�
     original-image-button.js  x.com 用コンテンツスクリプト
     popup.js / history.js
 DESIGN.md / README.md / AGENTS.md
+.gitattributes / .editorconfig  改行コードの指定（「改行コード」を参照）
 ```
 
 - ビルド工程・パッケージマネージャーはありません。`src/` をそのまま読み込みます
