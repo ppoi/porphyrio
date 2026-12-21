@@ -526,7 +526,7 @@ urlObj.searchParams.set('name', 'orig');
 
 ## バージョン情報
 
-- **現在のバージョン**: 0.2.1
+- **現在のバージョン**: 0.2.2
 - **Manifest Version**: 3
 - **対応ブラウザ**: Chrome（MV3対応）
 
