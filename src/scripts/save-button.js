@@ -2,49 +2,57 @@
 
 console.log('[porphyrio] save-button.js loaded');
 
-const style = `.porphyrio {
+// Material Symbols Outlined (FILL 0, wght 400, GRAD 0, opsz 24), viewBox "0 -960 960 960"
+const ICONS = {
+  libraryAdd: 'M520-400h80v-120h120v-80H600v-120h-80v120H400v80h120v120ZM320-240q-33 0-56.5-23.5T240-320v-480q0-33 23.5-56.5T320-880h480q33 0 56.5 23.5T880-800v480q0 33-23.5 56.5T800-240H320Zm0-80h480v-480H320v480ZM160-80q-33 0-56.5-23.5T80-160v-560h80v560h560v80H160Zm160-720v480-480Z',
+  libraryAddCheck: 'm508-398 226-226-56-58-170 170-86-84-56 56 142 142ZM320-240q-33 0-56.5-23.5T240-320v-480q0-33 23.5-56.5T320-880h480q33 0 56.5 23.5T880-800v480q0 33-23.5 56.5T800-240H320Zm0-80h480v-480H320v480ZM160-80q-33 0-56.5-23.5T80-160v-560h80v560h560v80H160Zm160-720v480-480Z',
+  close: 'm256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z',
+};
+
+const style = `.porphyrio-button {
   position: fixed;
-  top: 0px;
-  width: 100%;
-  height: 40px;
-  background-color: #00000000;
+  top: 16px;
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  color: #FFFFFF;
+  background-color: rgba(0, 0, 0, 0.8);
+  cursor: pointer;
 }
-.porphyrio:hover {
-  background-color: #0000006F;
+.porphyrio-button:hover {
+  background-color: rgba(48, 48, 48, 0.8);
 }
-.porphyrio .controls {
+.porphyrio-button:focus-visible {
+  outline: 2px solid #FFFFFF;
+  outline-offset: 2px;
+}
+.porphyrio-button[hidden] {
   display: none;
-  text-align: center;
 }
-.porphyrio:hover .controls {
-  display: block;
+.porphyrio-button[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.6;
 }
-.porphyrio .controls {
-  button {
-    padding: 2px 16px;
-    font-size: 16px;
-    font-family: Roboto;
-    border-radius: 8px;
-    border-style: none;
-    margin: 8px;
-    color: #292A60;
-    background-color: #C0C1FF;
-  }
-  button:hover {
-    background-color: #E1E0FF;
-  }
-  button:active {
-    /* background-color: #A0A3FE; */
-    box-shadow: 2px 2px 5px #A0A3FE;
-  }
-  button.clicked {
-    background-color: #CC9EB8;
-  }
-  button[hidden] {
-    display: none;
-  }
+.porphyrio-button svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+.porphyrio-save {
+  left: 16px;
+}
+.porphyrio-close {
+  right: 16px;
 }
 `;
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 // 表示中の画像の ID（https://pbs.twimg.com/media/{id}?format=jpg&name=orig）
 const mediaId = (location.pathname.match(/^\/media\/([^/.]+)/) || [])[1];
@@ -53,21 +61,49 @@ const mediaId = (location.pathname.match(/^\/media\/([^/.]+)/) || [])[1];
 let state = 'loading';
 
 let saveButton = null;
-let checkbox = null;
+let saveIconPath = null;
+
+const createIconButton = (className, label, iconPath) => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `porphyrio-button ${className}`;
+  button.setAttribute('aria-label', label);
+  button.title = label;
+  const svg = button.appendChild(document.createElementNS(SVG_NS, 'svg'));
+  svg.setAttribute('viewBox', '0 -960 960 960');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = svg.appendChild(document.createElementNS(SVG_NS, 'path'));
+  path.setAttribute('d', iconPath);
+  return { button, path };
+};
 
 const setState = (next) => {
   state = next;
   if (!saveButton) {
     return;
   }
+  const saved = state === 'saved';
   saveButton.hidden = state === 'unavailable';
-  saveButton.disabled = state !== 'unsaved';
-  saveButton.textContent = state === 'saved' ? 'SAVED' : state === 'saving' ? 'SAVING' : 'SAVE';
-  saveButton.classList.toggle('clicked', state === 'saving' || state === 'saved');
+  saveButton.setAttribute('aria-disabled', String(state === 'loading' || state === 'saving'));
+  saveIconPath.setAttribute('d', saved ? ICONS.libraryAddCheck : ICONS.libraryAdd);
+  const label = saved ? '保存済み（タブを閉じる）' : state === 'saving' ? '保存中' : '保存';
+  saveButton.setAttribute('aria-label', label);
+  saveButton.title = label;
 };
 
+const closeTab = () => {
+  chrome.runtime.sendMessage({ action: 'closeTab' });
+};
+
+// 保存ボタン・ダブルクリックの動作
+//   未保存: 保存する（保存が完了したらワーカーがタブを閉じる）
+//   保存済み: 保存せずにタブを閉じる
+//   読み込み中・保存中・元ポスト不明: 何もしない
 const saveImage = async () => {
-  // 保存済み・保存中・元ポスト不明の画像は保存しない
+  if (state === 'saved') {
+    closeTab();
+    return;
+  }
   if (state !== 'unsaved') {
     console.log('[porphyrio] skip saving, state:', state);
     return;
@@ -77,14 +113,18 @@ const saveImage = async () => {
   const img = document.querySelector('img');
   const imageUrl = img.getAttribute('src');
   console.log('[porphyrio] saving image:', imageUrl);
-  const result = await chrome.runtime.sendMessage({
-    action: 'saveImage',
-    imageUrl: imageUrl,
-    closeTab: checkbox.checked
-  });
+  const result = await chrome.runtime.sendMessage({ action: 'saveImage', imageUrl });
   console.log('[porphyrio] save result:', result);
   if (!result || !result.ok) {
-    setState(result && result.reason === 'saved' ? 'saved' : result && result.reason === 'no-context' ? 'unavailable' : 'unsaved');
+    if (result && result.reason === 'saved') {
+      setState('saved');
+    } else if (result && result.reason === 'saving') {
+      setState('saving');
+    } else if (result && result.reason === 'no-context') {
+      setState('unavailable');
+    } else {
+      setState('unsaved');
+    }
   }
 };
 
@@ -100,46 +140,40 @@ chrome.runtime.onMessage.addListener((message) => {
   }
 });
 
-const addSaveButton = ()=>{
+const addButtons = () => {
   const styleElement = document.createElement('style');
   styleElement.textContent = style;
   document.head.append(styleElement);
 
-  const container = document.createElement('div');
-  container.classList.add('porphyrio');
-
-  const controls = container.appendChild(document.createElement('div'));
-  controls.classList.add('controls');
-
-  checkbox = controls.appendChild(document.createElement('input'));
-  checkbox.setAttribute('type', 'checkbox');
-  checkbox.checked = true;
-
-  saveButton = controls.appendChild(document.createElement('button'));
-  saveButton.setAttribute('type', 'button');
-  saveButton.addEventListener('click', (ev)=>{
+  const save = createIconButton('porphyrio-save', '保存', ICONS.libraryAdd);
+  saveButton = save.button;
+  saveIconPath = save.path;
+  saveButton.addEventListener('click', (ev) => {
     ev.preventDefault();
     saveImage();
   });
   setState(state);
 
-  const closeButton = controls.appendChild(document.createElement('button'));
-  closeButton.setAttribute('type', 'button');
-  closeButton.textContent = 'CLOSE';
-  closeButton.addEventListener('click', (ev)=>{
-    window.close();
+  const close = createIconButton('porphyrio-close', '閉じる', ICONS.close);
+  close.button.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    closeTab();
   });
 
-  document.body.append(container);
-  console.log('[porphyrio] save button added');
+  document.body.append(saveButton, close.button);
+  console.log('[porphyrio] buttons added');
 
-  document.body.addEventListener('dblclick', (ev)=>{
-    ev.preventDefault();
-    if(ev.button == 0) {
-      saveImage();
-    }
-  })
-}
+  // ダブルクリック保存は画像上に限る（ボタンの連打で多重に発火しないように）
+  const img = document.querySelector('img');
+  if (img) {
+    img.addEventListener('dblclick', (ev) => {
+      ev.preventDefault();
+      if (ev.button === 0) {
+        saveImage();
+      }
+    });
+  }
+};
 
 const loadStatus = async () => {
   if (!mediaId) {
@@ -159,5 +193,5 @@ const loadStatus = async () => {
   }
 };
 
-addSaveButton();
+addButtons();
 loadStatus();

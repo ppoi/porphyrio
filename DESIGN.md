@@ -19,14 +19,13 @@
   - クリックするとポストの画像をクリックして Media Viewer（dialog）を開き、以降は **Original** ボタンと同じ処理を行います
 
 ### 画像ダウンロード
-- `https://pbs.twimg.com/media/*` のページにアクセスすると、画像上部にコントロールバーが表示されます
-- **SAVE ボタン**: 表示されている画像を `Downloads/porphyrio/{投稿者}/{ポストID}_{n}.{拡張子}` に保存します（保存ダイアログは表示しません）
-  - 保存済みの画像は「SAVED」と表示し、2 度保存しません
+- `https://pbs.twimg.com/media/*` のページにアクセスすると、画面左上に保存ボタン、右上に閉じるボタンが常に表示されます
+- **保存ボタン**（Material Symbols `library_add`）: 表示されている画像を `Downloads/porphyrio/{投稿者}/{ポストID}_{n}.{拡張子}` に保存します（保存ダイアログは表示しません）
+  - 保存が完了するとアイコンが `library_add_check` に変わり、タブを自動で閉じます（ウィンドウに他のタブがない場合は閉じません）
+  - 保存済みの画像は `library_add_check` で表示し、押すと保存せずにタブを閉じます
   - 元ポストが分からない画像（Original ボタンを経由せずに画像 URL を開いた場合など）では表示しません
-- **CLOSE ボタン**: 現在のタブを閉じます
-- **ダブルクリック保存**: 画像上でダブルクリックすると SAVE ボタンと同じ動作でダウンロードします
-- **自動タブクローズ機能**: チェックボックスで有効/無効を切り替え可能です
-  - 有効時: 保存完了後、送信元ウィンドウに他のタブがある場合は当該タブを自動クローズ
+- **閉じるボタン**（Material Symbols `close`）: 現在のタブを閉じます
+- **ダブルクリック保存**: 画像上でダブルクリックすると保存ボタンと同じ動作をします（保存済みならタブを閉じるだけ）
 
 ### 保存履歴
 - 保存した画像ごとに、元ポストの情報（ポストの URL、投稿者、投稿日時、本文）を IndexedDB に記録します
@@ -77,45 +76,41 @@
 **機能**: 画像ダウンロード機能のコンテンツスクリプト
 
 **UI/UXデザイン**:
-- 画像上部に固定のコントロールバーを表示（40px の高さ）
-- ホバー時にコントロール要素を表示
+- 画面左上に保存ボタン（`.porphyrio-save`）、右上に閉じるボタン（`.porphyrio-close`）を常に表示
+- アイコンは Material Symbols Outlined（FILL 0 / wght 400 / GRAD 0 / opsz 24）をインライン SVG で描画（Web フォントは読み込まない）
 
 **ボタン・要素**:
 
 | 要素 | 動作 | 説明 |
 |------|------|------|
-| **SAVE ボタン** | クリック | 画像 URL をバックグラウンドワーカーに送信（ダウンロード実行） |
-| **CLOSE ボタン** | クリック | `window.close()` でタブを閉じる |
-| **ダブルクリック** | 画像上で実行 | SAVE ボタンと同じ動作でダウンロード |
-| **チェックボックス** | ON/OFF | タブ自動クローズ機能の有効/無効を制御 |
+| **保存ボタン** | クリック | 未保存: 保存する（完了後にワーカーがタブを閉じる）／保存済み: 保存せずにタブを閉じる |
+| **閉じるボタン** | クリック | ワーカーに `closeTab` を送ってタブを閉じる |
+| **ダブルクリック** | 画像（`img`）上で実行 | 保存ボタンと同じ動作。ボタン上のダブルクリックでは発火しない |
 
 **画像の状態**（読み込み時に `getImageStatus` でワーカーに問い合わせる）:
 
-| 状態 | SAVE ボタン | 条件 |
+| 状態 | 保存ボタン | 条件 |
 |------|------|------|
-| `loading` | 押せない | 問い合わせ中 |
-| `unsaved` | `SAVE` | 未保存で、元ポスト情報がある |
-| `saving` | `SAVING`（押せない） | 保存中（ワーカーから `imageSaved` / `imageSaveFailed` を受けて変わる） |
-| `saved` | `SAVED`（押せない） | 保存履歴にある |
+| `loading` | `library_add`（押せない） | 問い合わせ中 |
+| `unsaved` | `library_add` | 未保存で、元ポスト情報がある |
+| `saving` | `library_add`（押せない） | 保存中（ワーカーから `imageSaved` / `imageSaveFailed` を受けて変わる） |
+| `saved` | `library_add_check` | 保存履歴にある |
 | `unavailable` | 非表示 | 未保存で、元ポスト情報がない。ダブルクリック保存も無効 |
+
+- 押せない状態は `aria-disabled="true"` と不透明度 0.6 で表す。押しても何もしない（多重実行の防止）
 
 **処理フロー**:
 ```
 1. 画像 ID（/media/{id}）で保存状態を問い合わせる
-2. SAVEボタン/ダブルクリック時に chrome.runtime.sendMessage({ action: 'saveImage', imageUrl, closeTab })
+2. 保存ボタン/ダブルクリック時に chrome.runtime.sendMessage({ action: 'saveImage', imageUrl })
 3. バックグラウンドワーカーがダウンロードし、完了時に保存履歴へ記録
-4. 完了通知（imageSaved）で SAVED 表示。チェックボックスが有効 && 送信元ウィンドウに他のタブあり → タブ自動クローズ
+4. 完了通知（imageSaved）で library_add_check 表示。送信元ウィンドウに他のタブあり → 1 秒後にタブを閉じる
 ```
 
 **スタイル**:
-- **コンテナ背景**:
-  - デフォルト: 透明 (`#00000000`)
-  - ホバー: 半透明黒 (`#0000006F`)
-- **ボタン**:
-  - デフォルト: 薄紫 (`#C0C1FF`)
-  - ホバー: より明るい紫 (`#E1E0FF`)
-  - アクティブ: 影付きフィードバック (`#A0A3FE`)
-  - クリック済み: ピンク色 (`#CC9EB8`)
+- **ボタン**: 32×32px の円（`border-radius: 50%`）、画面の端から 16px
+  - 背景: 不透明度 80% の黒（`rgba(0, 0, 0, 0.8)`）、ホバー時 `rgba(48, 48, 48, 0.8)`
+  - 前景（アイコン）: 白、20px
 
 **デバッグ機能**:
 - コンソールログ出力: `[porphyrio]` プレフィックス付き
@@ -265,7 +260,8 @@ Close ボタン（div[role="dialog"] button[aria-label="Close"]）をクリッ�
 |------|------|------|
 | `openOriginalImage` | original-image-button.js | `{ url, index, post }`。元ポスト情報を `ctx:{mediaId}` に一時保存し、新規タブで開く |
 | `getImageStatus` | save-button.js | `{ mediaId }` → `{ saved, saving, hasContext }` |
-| `saveImage` | save-button.js | `{ imageUrl, closeTab }` → `{ ok, reason }`。旧形式 `{ imageUrl }` も受け付ける |
+| `saveImage` | save-button.js | `{ imageUrl }` → `{ ok, reason }` |
+| `closeTab` | save-button.js | 送信元タブを閉じる |
 
 **`chrome.storage.session` のキー**（Service Worker は止まることがあるため、メモリではなくここに持つ）:
 - `ctx:{mediaId}`: Original ボタンで開いた画像の元ポスト情報 `{ post, index, ext }`。保存完了時に削除
@@ -275,7 +271,7 @@ Close ボタン（div[role="dialog"] button[aria-label="Close"]）をクリッ�
 **処理タイプ1: 画像の保存** (`saveImage`)
 
 ```
-[メッセージ受信: { action: 'saveImage', imageUrl, closeTab }]
+[メッセージ受信: { action: 'saveImage', imageUrl }]
   ↓
 保存済み（IndexedDB）または保存中（pending）？ → YES: 保存しない（reason: saved / saving）
 元ポスト情報（ctx）がない？                    → YES: 保存しない（reason: no-context）
@@ -287,7 +283,7 @@ chrome.downloads.download({
   ↓
 chrome.downloads.onChanged
   ├─ complete: 実際のファイルパスを取得 → images / posts に記録 → タブに imageSaved を通知
-  │            → closeTab && 送信元ウィンドウに他のタブあり → 2 秒後に送信元タブを削除
+  │            → 送信元ウィンドウに他のタブあり → 1 秒後に送信元タブを削除
   └─ interrupted: 記録しない → タブに imageSaveFailed を通知
 ```
 
@@ -303,11 +299,11 @@ chrome.tabs.create({ url: message.url, active: false })
 
 **タブ自動クローズの仕様**:
 - 条件:
-  1. `message.closeTab === true`
+  1. 保存が完了した（`chrome.downloads.onChanged` で `complete`）
   2. 送信元タブのウィンドウに他のタブがある（保存開始時点で数える）
   3. 送信元タブが存在
 - 動作:
-  - ダウンロード**完了**後 **2秒待機**（保存済み表示を確認できるようにするため）
+  - ダウンロード**完了**後 **1秒待機**（保存済みのアイコンを確認できるようにするため）
   - その後タブを削除
 
 **複数タブ作成**:
@@ -426,7 +422,7 @@ Original ボタン（アクションバーのボタンを含む）を押した�
                │ [ダブルクリック]
                │
                │ chrome.runtime.sendMessage()
-               │ { action: 'saveImage', imageUrl, closeTab }
+               │ { action: 'saveImage', imageUrl }
                ↓
 ┌──────────────────────────────┐
 │ バックグラウンドワーカー     │
@@ -437,11 +433,11 @@ Original ボタン（アクションバーのボタンを含む）を押した�
                │ chrome.downloads.onChanged
                ├─ [complete]
                │   ├─ IndexedDB（images / posts）に記録
-               │   ├─ タブに imageSaved を通知 → SAVED 表示
-               │   └─ closeTab && 他のタブあり → 2秒待機 → タブ削除
+               │   ├─ タブに imageSaved を通知 → library_add_check 表示
+               │   └─ 他のタブあり → 1秒待機 → タブ削除
                │
                └─ [interrupted]
-                   └─ タブに imageSaveFailed を通知 → SAVE に戻す
+                   └─ タブに imageSaveFailed を通知 → 未保存に戻す
 ```
 
 ---
