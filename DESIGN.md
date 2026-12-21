@@ -524,6 +524,8 @@ urlObj.searchParams.set('name', 'orig');
 
 ## 開発メモ
 
+作業の流れ・バージョンの上げ方・禁止事項（`x.com` の API を呼び出さない等）は [AGENTS.md](AGENTS.md) を参照。
+
 ### ログ出力
 
 すべてのスクリプトで `[porphyrio]` プレフィックス付きのログを出力。
