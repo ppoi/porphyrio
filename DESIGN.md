@@ -278,7 +278,7 @@ Close ボタン（div[role="dialog"] button[aria-label="Close"]）をクリッ�
   ↓
 chrome.downloads.download({
   url, filename: 'porphyrio/{screenName}/{postId}_{index}.{ext}',
-  saveAs: false, conflictAction: 'uniquify'
+  saveAs: false, conflictAction: 'overwrite'
 })
   ↓
 chrome.downloads.onChanged

@@ -81,7 +81,7 @@ const saveImage = async (message, sender) => {
       url: message.imageUrl,
       filename,
       saveAs: false,
-      conflictAction: 'uniquify',
+      conflictAction: 'overwrite', // 同名ファイルは上書きする
     });
   } catch (e) {
     console.log('[porphyrio] download error', e);
