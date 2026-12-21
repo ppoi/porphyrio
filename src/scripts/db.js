@@ -1,0 +1,187 @@
+// 保存履歴の IndexedDB アクセス（Service Worker と履歴ページで共用する ES モジュール）
+//
+// ストア:
+//   images: 保存した画像 1 件ごと（キー: mediaId）
+//     { mediaId, postId, index, ext, filename, savedAt }
+//     インデックス: postId, savedAtMediaId（[savedAt, mediaId]、新しい順のページングに使う）
+//   posts:  元ポスト 1 件ごと（キー: postId）。1 ポストに複数画像があるため画像と分けて持つ
+//     { postId, url, screenName, displayName, postedAt, text, capturedAt }
+//     インデックス: screenName, postedAt
+
+const DB_NAME = 'porphyrio';
+const DB_VERSION = 1;
+
+let dbPromise = null;
+
+export const openDb = () => {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('images')) {
+          const images = db.createObjectStore('images', { keyPath: 'mediaId' });
+          images.createIndex('postId', 'postId');
+          images.createIndex('savedAtMediaId', ['savedAt', 'mediaId']);
+        }
+        if (!db.objectStoreNames.contains('posts')) {
+          const posts = db.createObjectStore('posts', { keyPath: 'postId' });
+          posts.createIndex('screenName', 'screenName');
+          posts.createIndex('postedAt', 'postedAt');
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => {
+        dbPromise = null;
+        reject(req.error);
+      };
+    });
+  }
+  return dbPromise;
+};
+
+const promisify = (req) => new Promise((resolve, reject) => {
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+
+const txDone = (tx) => new Promise((resolve, reject) => {
+  tx.oncomplete = () => resolve();
+  tx.onerror = () => reject(tx.error);
+  tx.onabort = () => reject(tx.error);
+});
+
+export const getImage = async (mediaId) => {
+  const db = await openDb();
+  return promisify(db.transaction('images').objectStore('images').get(mediaId));
+};
+
+export const getPost = async (postId) => {
+  const db = await openDb();
+  return promisify(db.transaction('posts').objectStore('posts').get(postId));
+};
+
+// 画像と元ポストを 1 トランザクションで記録する
+export const putSavedImage = async (image, post) => {
+  const db = await openDb();
+  const tx = db.transaction(['images', 'posts'], 'readwrite');
+  tx.objectStore('images').put(image);
+  tx.objectStore('posts').put(post);
+  await txDone(tx);
+};
+
+// 保存日の範囲（ミリ秒）で絞り込んだ件数。範囲を省略すると全件数
+export const countImages = async ({ savedFrom = null, savedTo = null } = {}) => {
+  const db = await openDb();
+  const store = db.transaction('images').objectStore('images');
+  if (savedFrom == null && savedTo == null) {
+    return promisify(store.count());
+  }
+  const lower = [savedFrom != null ? savedFrom : -Infinity];
+  const upper = [savedTo != null ? savedTo : Infinity, []];
+  if (indexedDB.cmp(lower, upper) > 0) {
+    return 0;
+  }
+  return promisify(store.index('savedAtMediaId').count(IDBKeyRange.bound(lower, upper)));
+};
+
+// 投稿の情報を画像に付ける（同じポストは 1 回だけ読む）
+const attachPosts = async (db, images) => {
+  const store = db.transaction('posts').objectStore('posts');
+  const cache = new Map();
+  for (const image of images) {
+    if (!cache.has(image.postId)) {
+      cache.set(image.postId, await promisify(store.get(image.postId)));
+    }
+    image.post = cache.get(image.postId) || null;
+  }
+  return images;
+};
+
+// 保存日の新しい順に最大 limit 件を返す。after に前ページ最後の { savedAt, mediaId } を渡すと続きを返す
+// savedFrom / savedTo（ミリ秒）で保存日を絞り込む
+export const listImages = async ({ limit = 100, after = null, savedFrom = null, savedTo = null } = {}) => {
+  const db = await openDb();
+  const index = db.transaction('images').objectStore('images').index('savedAtMediaId');
+
+  const lower = savedFrom != null ? [savedFrom] : null;
+  let upper = savedTo != null ? [savedTo, []] : null; // [] は文字列より大きい（同じ savedAt の全件を含める）
+  let upperOpen = false;
+  if (after) {
+    const afterKey = [after.savedAt, after.mediaId];
+    if (!upper || indexedDB.cmp(afterKey, upper) < 0) {
+      upper = afterKey;
+      upperOpen = true;
+    }
+  }
+
+  let range = null;
+  if (lower && upper) {
+    if (indexedDB.cmp(lower, upper) > 0) {
+      return [];
+    }
+    range = IDBKeyRange.bound(lower, upper, false, upperOpen);
+  } else if (lower) {
+    range = IDBKeyRange.lowerBound(lower);
+  } else if (upper) {
+    range = IDBKeyRange.upperBound(upper, upperOpen);
+  }
+
+  const images = await new Promise((resolve, reject) => {
+    const result = [];
+    const req = index.openCursor(range, 'prev');
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor || result.length >= limit) {
+        resolve(result);
+        return;
+      }
+      result.push(cursor.value);
+      cursor.continue();
+    };
+    req.onerror = () => reject(req.error);
+  });
+  return attachPosts(db, images);
+};
+
+// 投稿者・本文キーワードで絞り込んで、該当する画像をすべて返す（保存日の新しい順）
+// 投稿者は posts.screenName インデックスで引く。キーワードはインデックスがないため posts を全件走査する
+export const searchImages = async ({ screenName = '', keyword = '', savedFrom = null, savedTo = null } = {}) => {
+  const db = await openDb();
+  const tx = db.transaction(['posts', 'images']);
+  const posts = tx.objectStore('posts');
+
+  let candidates;
+  if (screenName) {
+    candidates = await promisify(posts.index('screenName').getAll(screenName));
+    if (candidates.length === 0) {
+      // screen name は大文字小文字を区別しないため、一致しなければ全件から探す
+      const lower = screenName.toLowerCase();
+      candidates = (await promisify(posts.getAll())).filter(p => (p.screenName || '').toLowerCase() === lower);
+    }
+  } else {
+    candidates = await promisify(posts.getAll());
+  }
+  if (keyword) {
+    const needle = keyword.toLowerCase();
+    candidates = candidates.filter(p =>
+      (p.text || '').toLowerCase().includes(needle) ||
+      (p.displayName || '').toLowerCase().includes(needle)
+    );
+  }
+
+  const postsById = new Map(candidates.map(p => [p.postId, p]));
+  const byPost = tx.objectStore('images').index('postId');
+  const images = [];
+  for (const postId of postsById.keys()) {
+    const list = await promisify(byPost.getAll(postId));
+    for (const image of list) {
+      if (savedFrom != null && image.savedAt < savedFrom) continue;
+      if (savedTo != null && image.savedAt > savedTo) continue;
+      image.post = postsById.get(postId);
+      images.push(image);
+    }
+  }
+  images.sort((a, b) => b.savedAt - a.savedAt || (a.mediaId < b.mediaId ? 1 : -1));
+  return images;
+};

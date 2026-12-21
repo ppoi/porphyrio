@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <title>保存履歴 - porphyrio</title>
+    <style>
+      :root {
+        --card-width: 220px;
+        --card-height: 340px;
+        --gap: 12px;
+        --primary: #292A60;
+        --accent: #C0C1FF;
+        --accent-hover: #E1E0FF;
+        --text-secondary: #5f6368;
+        --border: #dadce0;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: Roboto, "Noto Sans JP", sans-serif;
+        font-size: 14px;
+        color: #202124;
+        background: #f8f9fa;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 16px;
+        padding: 12px 24px;
+        background: #fff;
+        border-bottom: 1px solid var(--border);
+      }
+      header h1 {
+        margin: 0;
+        font-size: 18px;
+        color: var(--primary);
+      }
+      #count {
+        color: var(--text-secondary);
+      }
+      form {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-left: auto;
+      }
+      input {
+        padding: 4px 8px;
+        font: inherit;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+      }
+      button {
+        padding: 4px 16px;
+        font: inherit;
+        border: none;
+        border-radius: 8px;
+        color: var(--primary);
+        background: var(--accent);
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--accent-hover);
+      }
+      #viewport {
+        position: relative;
+        margin: 16px 24px;
+      }
+      .card {
+        position: absolute;
+        width: var(--card-width);
+        height: var(--card-height);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        background: #fff;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+      }
+      .card .thumb {
+        display: block;
+        width: 100%;
+        height: 160px;
+        flex-shrink: 0;
+        background: #e8eaed;
+      }
+      .card .thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      .card .thumb img.broken {
+        visibility: hidden;
+      }
+      .card .body {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-height: 0;
+        padding: 8px 10px;
+      }
+      .card .author {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        font-weight: 600;
+      }
+      .card .author span {
+        font-weight: 400;
+        color: var(--text-secondary);
+      }
+      .card .dates {
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+      .card .text {
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        font-size: 13px;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .card .links {
+        display: flex;
+        gap: 12px;
+        margin-top: auto;
+        padding: 0 10px 8px;
+        font-size: 13px;
+      }
+      .card a {
+        color: #3f51b5;
+        text-decoration: none;
+      }
+      .card a:hover {
+        text-decoration: underline;
+      }
+      #status {
+        margin: 24px;
+        text-align: center;
+        color: var(--text-secondary);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>保存履歴</h1>
+      <span id="count"></span>
+      <form id="filters">
+        <input type="text" id="screen-name" placeholder="投稿者 (@なし)" size="14">
+        <input type="search" id="keyword" placeholder="本文・表示名" size="18">
+        <label>保存日 <input type="date" id="saved-from"></label>
+        <label>〜 <input type="date" id="saved-to"></label>
+        <button type="submit">絞り込み</button>
+        <button type="reset">クリア</button>
+      </form>
+    </header>
+    <div id="viewport"></div>
+    <div id="status"></div>
+    <script type="module" src="scripts/history.js"></script>
+  </body>
+</html>

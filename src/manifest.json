@@ -1,18 +1,21 @@
 {
   "name": "Porphyrio",
   "description": "飛べない青い鳥",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "manifest_version": 3,
   "permissions": [
     "downloads",
-    "tabs"
+    "tabs",
+    "storage",
+    "unlimitedStorage"
   ],
   "action": {
     "default_popup": "popup.html",
     "default_icon": "icon.png"
   },
   "background": {
-    "service_worker": "scripts/worker.js"
+    "service_worker": "scripts/worker.js",
+    "type": "module"
   },
   "content_scripts": [
     {
