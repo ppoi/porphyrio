@@ -277,7 +277,7 @@ chrome.downloads.download({
 })
   ↓
 chrome.downloads.onChanged
-  ├─ complete: 実際のファイルパスを取得 → images / posts に記録 → タブに imageSaved を通知
+  ├─ complete: 実際のファイルパスを取得 → images（downloadId を含む）/ posts に記録 → タブに imageSaved を通知
   │            → X の画像（name=small）から縮小版を作って thumbs に記録（失敗しても履歴ページで作り直す）
   │            → 送信元ウィンドウに他のタブあり → 1 秒後に送信元タブを削除
   └─ interrupted: 記録しない → タブに imageSaveFailed を通知
@@ -347,7 +347,7 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
 
 | ストア | キー | 項目 | インデックス |
 |------|------|------|------|
-| `images` | `mediaId` | `postId`, `index`, `ext`, `filename`（実際の保存パス）, `savedAt` | `postId`, `savedAtMediaId`（`[savedAt, mediaId]`） |
+| `images` | `mediaId` | `postId`, `index`, `ext`, `filename`（実際の保存パス）, `downloadId`（`chrome.downloads` の ID。0.2.4 より前の記録にはない）, `savedAt` | `postId`, `savedAtMediaId`（`[savedAt, mediaId]`） |
 | `posts` | `postId` | `url`, `screenName`, `displayName`, `postedAt`, `text`, `capturedAt` | `screenName`, `postedAt` |
 | `thumbs` | `mediaId` | `blob`（縮小版の WebP）, `createdAt` | なし |
 
@@ -357,6 +357,7 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
 **関数**:
 - `getImage(mediaId)` / `getPost(postId)`
 - `putSavedImage(image, post)`: 画像とポストを 1 トランザクションで記録
+- `setImageDownloadId(mediaId, downloadId)`: 記録に `downloadId` を書き足す（`downloadId` のない既存の記録を履歴ページで引き直したとき）
 - `getThumb(mediaId)` / `putThumb(mediaId, blob)`: 縮小版の読み書き
 - `countImages({ savedFrom, savedTo })`: 件数（保存日の範囲指定可）
 - `listImages({ limit, after, savedFrom, savedTo })`: 保存日の新しい順に `limit` 件。`after` に前ページ最後の `{ savedAt, mediaId }` を渡すと続き（`savedAtMediaId` インデックスのカーソル）
@@ -388,8 +389,15 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
 - 絞り込みなし: `listImages()` で 100 件ずつ、末尾付近までスクロールしたら続きを読み込む
 - 絞り込みあり（投稿者・キーワード）: `searchImages()` で該当分をまとめて読み込む
 - 保存日のみの絞り込み: `listImages()` の範囲指定でページング
-- 表示は仮想スクロール: 固定サイズ（220×340px）のカードを格子状に並べ、見えている行と前後 2 行だけを DOM に置く
+- 表示は仮想スクロール: 固定サイズ（220×360px）のカードを格子状に並べ、見えている行と前後 2 行だけを DOM に置く
 - サムネイル: `thumbs` に縮小版があればそれを表示する。なければ X の `?name=thumb` を表示し、裏で縮小版を作って記録する（同時に 3 件まで。画面外に出たカードの分は始める前に取りやめる）。縮小版も X の画像もないとき（元ポストが削除された古い記録）は枠だけ表示する
+- カードの表示: 投稿者、投稿日時、保存日時、保存したファイル名（`filename` のディレクトリ部分を除いたもの。区切りは `\` と `/` の両方。`filename` がない記録は表示しない）、本文（3 行まで）。リンクは **ポスト**（元ポスト）・**画像**（`pbs.twimg.com` のオリジナル画像）・**フォルダ**（保存先フォルダ）
+- **フォルダ** リンク（`showSavedFile(image)`）: 保存したファイルを選択した状態で保存先フォルダを開く（`chrome.downloads.show`。既存の `downloads` 権限で使える）
+  - `downloadId` で Chrome のダウンロード履歴を引く（ID の再利用を考え、`filename` と一致するかも確かめる）
+  - `downloadId` がない記録（0.2.4 より前）は `chrome.downloads.search({ filename })` で引き直し、見つかったら `downloadId` を記録に書き戻す（移行処理は不要）
+  - 見つからない（ダウンロード履歴が消されている）・ファイルが削除されている（`exists: false`）ときは、カードに「ファイルが見つかりません」と表示し、`chrome.downloads.showDefaultFolder()` で Downloads フォルダを開く。`exists` は Chrome が `search()` 時に確かめる値のため、古いことがある
+  - ファイルを直接開く `chrome.downloads.open` は使わない（`downloads.open` 権限の追加が必要なため）。`file://` リンクは拡張機能ページから開けない
+  - #17（File System Access API）で Downloads 以外に保存するようになったら、`showSavedFile()` の中身を差し替える
 
 ### 保存履歴の規模
 
@@ -519,7 +527,7 @@ urlObj.searchParams.set('name', 'orig');
 
 ## バージョン情報
 
-- **現在のバージョン**: 0.2.3
+- **現在のバージョン**: 0.2.4
 - **Manifest Version**: 3
 - **対応ブラウザ**: Chrome（MV3対応）
 

@@ -2,7 +2,8 @@
 //
 // ストア:
 //   images: 保存した画像 1 件ごと（キー: mediaId）
-//     { mediaId, postId, index, ext, filename, savedAt }
+//     { mediaId, postId, index, ext, filename, downloadId, savedAt }
+//     downloadId は chrome.downloads の ID（保存先フォルダを開くのに使う）。0.2.4 より前の記録にはない
 //     インデックス: postId, savedAtMediaId（[savedAt, mediaId]、新しい順のページングに使う）
 //   posts:  元ポスト 1 件ごと（キー: postId）。1 ポストに複数画像があるため画像と分けて持つ
 //     { postId, url, screenName, displayName, postedAt, text, capturedAt }
@@ -80,6 +81,19 @@ export const putSavedImage = async (image, post) => {
   const tx = db.transaction(['images', 'posts'], 'readwrite');
   tx.objectStore('images').put(image);
   tx.objectStore('posts').put(post);
+  await txDone(tx);
+};
+
+// 記録に downloadId を書き足す（downloadId のない既存の記録を、履歴ページで引き直したとき）
+export const setImageDownloadId = async (mediaId, downloadId) => {
+  const db = await openDb();
+  const tx = db.transaction('images', 'readwrite');
+  const store = tx.objectStore('images');
+  const image = await promisify(store.get(mediaId));
+  if (image) {
+    image.downloadId = downloadId;
+    store.put(image);
+  }
   await txDone(tx);
 };
 
