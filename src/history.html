@@ -69,6 +69,35 @@
       button:hover {
         background: var(--accent-hover);
       }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .backup-buttons {
+        display: flex;
+        gap: 8px;
+      }
+      #backup-panel {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        width: 100%;
+      }
+      #backup-panel[hidden] {
+        display: none;
+      }
+      #backup-message.error {
+        color: #d93025;
+      }
+      #backup-progress {
+        flex: 1;
+        min-width: 120px;
+      }
+      #backup-cancel,
+      #backup-close {
+        flex-shrink: 0;
+        margin-left: auto;
+      }
       #viewport {
         position: relative;
         margin: 16px 24px;
@@ -184,6 +213,17 @@
         <button type="submit">絞り込み</button>
         <button type="reset">クリア</button>
       </form>
+      <div class="backup-buttons">
+        <button type="button" id="backup-export" title="保存履歴をファイルに書き出す">バックアップ</button>
+        <button type="button" id="backup-import" title="バックアップファイルから保存履歴を復元する">復元</button>
+        <input type="file" id="backup-file" accept=".jsonl" hidden>
+      </div>
+      <div id="backup-panel" hidden>
+        <span id="backup-message" role="status"></span>
+        <progress id="backup-progress" hidden></progress>
+        <button type="button" id="backup-cancel" hidden>中止</button>
+        <button type="button" id="backup-close">閉じる</button>
+      </div>
     </header>
     <div id="viewport"></div>
     <div id="status"></div>

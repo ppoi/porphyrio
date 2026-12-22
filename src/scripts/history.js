@@ -1,3 +1,4 @@
+import { initBackupPanel } from './backup-panel.js';
 import { countImages, listImages, searchImages, setImageDownloadId } from './db.js';
 import { generateThumbnail, loadThumbnail, mediaUrl } from './thumbnail.js';
 
@@ -348,4 +349,5 @@ form.addEventListener('reset', () => {
 window.addEventListener('scroll', scheduleRender, { passive: true });
 window.addEventListener('resize', scheduleRender);
 
+initBackupPanel({ onRestored: reload });
 reload();

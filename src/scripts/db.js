@@ -224,3 +224,41 @@ export const searchImages = async ({ screenName = '', keyword = '', savedFrom = 
   images.sort((a, b) => b.savedAt - a.savedAt || (a.mediaId < b.mediaId ? 1 : -1));
   return images;
 };
+
+// ストアの全件数（バックアップの進み具合に使う）
+export const countRecords = async (storeName) => {
+  const db = await openDb();
+  return promisify(db.transaction(storeName).objectStore(storeName).count());
+};
+
+// キーの順に最大 limit 件を返す。afterKey に前回最後のキーを渡すと続きを返す（バックアップ用）
+export const listRecords = async (storeName, { limit, afterKey = null }) => {
+  const db = await openDb();
+  const range = afterKey != null ? IDBKeyRange.lowerBound(afterKey, true) : null;
+  return promisify(db.transaction(storeName).objectStore(storeName).getAll(range, limit));
+};
+
+// まだない記録だけを 1 トランザクションで追加する。同じキーの記録があれば今ある方を残す（復元用）
+export const addRecords = async (storeName, records) => {
+  const db = await openDb();
+  const tx = db.transaction(storeName, 'readwrite');
+  const store = tx.objectStore(storeName);
+  let added = 0;
+  let skipped = 0;
+  for (const record of records) {
+    const req = store.add(record);
+    req.onsuccess = () => {
+      added++;
+    };
+    req.onerror = (ev) => {
+      if (req.error.name === 'ConstraintError') {
+        // 同じキーの記録がある。トランザクションは中断させずに続ける
+        ev.preventDefault();
+        ev.stopPropagation();
+        skipped++;
+      }
+    };
+  }
+  await txDone(tx);
+  return { added, skipped };
+};
