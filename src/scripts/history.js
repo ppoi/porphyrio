@@ -1,5 +1,5 @@
 import { initBackupPanel } from './backup-panel.js';
-import { countImages, listImages, searchImages, setImageDownloadId } from './db.js';
+import { countImages, deleteImages, listImages, searchImages, setImageDownloadId } from './db.js';
 import { generateThumbnail, loadThumbnail, mediaUrl } from './thumbnail.js';
 
 // 保存履歴ページ
@@ -15,6 +15,15 @@ const viewport = document.getElementById('viewport');
 const statusEl = document.getElementById('status');
 const countEl = document.getElementById('count');
 const form = document.getElementById('filters');
+const selectionBar = document.getElementById('selection-bar');
+const selectionCountEl = document.getElementById('selection-count');
+const selectionClearButton = document.getElementById('selection-clear');
+const selectionDeleteButton = document.getElementById('selection-delete');
+const deleteDialog = document.getElementById('delete-dialog');
+const deleteTitle = document.getElementById('delete-title');
+const deleteError = document.getElementById('delete-error');
+const deleteCancelButton = document.getElementById('delete-cancel');
+const deleteConfirmButton = document.getElementById('delete-confirm');
 
 const css = getComputedStyle(document.documentElement);
 const CARD_WIDTH = parseInt(css.getPropertyValue('--card-width'), 10);
@@ -27,6 +36,11 @@ let loading = false;
 let filters = {};
 let generation = 0; // 絞り込みを変えたときに、古い読み込み結果を捨てるため
 const rendered = new Map(); // index → card 要素
+let total = 0; // 絞り込みに該当する件数（まだ読み込んでいない分を含む）
+const selected = new Set(); // 選択中の mediaId（仮想スクロールでカードが外れても保つため、DOM ではなくここに持つ）
+let deleteLocked = false; // バックアップ・復元の実行中は削除できない
+let deleteTargets = []; // 確認中・削除中の mediaId
+let deleting = false;
 
 const dateFormat = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
 const formatDate = (ms) => (ms == null ? '-' : dateFormat.format(new Date(ms)));
@@ -155,6 +169,50 @@ const createFolderLink = (image) => {
   return link;
 };
 
+const updateSelectionBar = () => {
+  selectionBar.hidden = selected.size === 0;
+  selectionCountEl.textContent = `${selected.size.toLocaleString()} 件を選択中`;
+};
+
+const setSelected = (card, isSelected) => {
+  card.classList.toggle('selected', isSelected);
+  card.querySelector('.select input').checked = isSelected;
+};
+
+const clearSelection = () => {
+  selected.clear();
+  for (const card of rendered.values()) {
+    setSelected(card, false);
+  }
+  updateSelectionBar();
+};
+
+const createSelectBox = (image) => {
+  const checkbox = el('input', { type: 'checkbox', ariaLabel: '選択' });
+  checkbox.addEventListener('change', () => {
+    if (checkbox.checked) {
+      selected.add(image.mediaId);
+    } else {
+      selected.delete(image.mediaId);
+    }
+    setSelected(checkbox.closest('.card'), checkbox.checked);
+    updateSelectionBar();
+  });
+  return el('label', { className: 'select', title: '選択' }, [checkbox]);
+};
+
+const createDeleteButton = (image) => {
+  const button = el('button', {
+    type: 'button',
+    className: 'delete',
+    textContent: '削除',
+    title: '保存履歴の記録を削除する（ファイルは削除しない）',
+    disabled: deleteLocked,
+  });
+  button.addEventListener('click', () => confirmDelete([image.mediaId]));
+  return button;
+};
+
 const createCard = (image) => {
   const post = image.post || {};
   const thumb = el('img', { alt: '' });
@@ -181,8 +239,11 @@ const createCard = (image) => {
       post.url ? el('a', { href: post.url, target: '_blank', rel: 'noopener', textContent: 'ポスト' }) : '',
       el('a', { href: mediaUrl(image, 'orig'), target: '_blank', rel: 'noopener', textContent: '画像' }),
       image.filename || image.downloadId != null ? createFolderLink(image) : '',
+      createDeleteButton(image),
     ]),
+    createSelectBox(image),
   ]);
+  setSelected(card, selected.has(image.mediaId));
   setMissing(card, missingFiles.has(image.mediaId));
   card.thumbController = controller;
   return card;
@@ -259,6 +320,11 @@ const updateStatus = () => {
 
 const isFiltered = () => !!(filters.screenName || filters.keyword);
 
+const updateCount = () => {
+  const narrowed = isFiltered() || filters.savedFrom != null || filters.savedTo != null;
+  countEl.textContent = narrowed ? `${total.toLocaleString()} 件が該当` : `全 ${total.toLocaleString()} 件`;
+};
+
 const loadMore = async () => {
   const gen = generation;
   loading = true;
@@ -294,6 +360,8 @@ const reload = async () => {
     removeCard(card);
   }
   rendered.clear();
+  // 一覧に出ていない記録を誤って削除しないよう、絞り込みを変えたら選択を解除する
+  clearSelection();
   window.scrollTo(0, 0);
 
   if (isFiltered()) {
@@ -305,20 +373,112 @@ const reload = async () => {
     }
     items = result;
     loading = false;
-    countEl.textContent = `${items.length.toLocaleString()} 件が該当`;
+    total = items.length;
+    updateCount();
     updateStatus();
     scheduleRender();
   } else {
-    const dateFiltered = filters.savedFrom != null || filters.savedTo != null;
-    const total = await countImages(filters);
+    const count = await countImages(filters);
     if (gen !== generation) {
       return;
     }
-    countEl.textContent = dateFiltered ? `${total.toLocaleString()} 件が該当` : `全 ${total.toLocaleString()} 件`;
+    total = count;
+    updateCount();
     hasMore = true;
     await loadMore();
   }
 };
+
+// 削除した記録を一覧から取り除く。残るカードは作り直さず、詰めた後の位置に付け替える
+const removeItems = (mediaIds) => {
+  const removed = new Set(mediaIds);
+  const cards = new Map(); // mediaId → card 要素
+  for (const [index, card] of rendered) {
+    const { mediaId } = items[index];
+    if (removed.has(mediaId)) {
+      removeCard(card);
+    } else {
+      cards.set(mediaId, card);
+    }
+  }
+  const before = items.length;
+  items = items.filter(image => !removed.has(image.mediaId));
+  total -= before - items.length;
+
+  rendered.clear();
+  items.forEach((image, index) => {
+    const card = cards.get(image.mediaId);
+    if (card) {
+      rendered.set(index, card);
+    }
+  });
+  for (const mediaId of removed) {
+    selected.delete(mediaId);
+    missingFiles.delete(mediaId);
+  }
+  updateSelectionBar();
+  updateCount();
+  updateStatus();
+  render();
+};
+
+const setDeleting = (value) => {
+  deleting = value;
+  deleteCancelButton.disabled = value;
+  deleteConfirmButton.disabled = value;
+  deleteConfirmButton.textContent = value ? '削除中…' : '削除';
+};
+
+// 件数を示して確認する。「削除」を押したら runDelete() で削除する
+const confirmDelete = (mediaIds) => {
+  deleteTargets = mediaIds;
+  deleteTitle.textContent = `${mediaIds.length.toLocaleString()} 件の記録を保存履歴から削除しますか？`;
+  deleteError.hidden = true;
+  setDeleting(false);
+  deleteDialog.showModal();
+};
+
+const runDelete = async () => {
+  const gen = generation;
+  deleteError.hidden = true;
+  setDeleting(true);
+  try {
+    await deleteImages(deleteTargets);
+  } catch (e) {
+    console.error('[porphyrio] delete error', e);
+    deleteError.textContent = `削除できませんでした（${e.message}）`;
+    deleteError.hidden = false;
+    setDeleting(false);
+    return;
+  }
+  console.log('[porphyrio] deleted', deleteTargets.length);
+  setDeleting(false);
+  deleteDialog.close();
+  if (gen === generation) {
+    removeItems(deleteTargets);
+  } else {
+    reload();
+  }
+};
+
+const setDeleteLocked = (locked) => {
+  deleteLocked = locked;
+  selectionDeleteButton.disabled = locked;
+  for (const card of rendered.values()) {
+    card.querySelector('.delete').disabled = locked;
+  }
+};
+
+selectionClearButton.addEventListener('click', clearSelection);
+selectionDeleteButton.addEventListener('click', () => confirmDelete([...selected]));
+deleteCancelButton.addEventListener('click', () => deleteDialog.close());
+deleteConfirmButton.addEventListener('click', runDelete);
+// 削除中は Esc で閉じない
+deleteDialog.addEventListener('cancel', (ev) => {
+  if (deleting) {
+    ev.preventDefault();
+  }
+});
 
 // 日付入力（ローカル時刻）をミリ秒にする。to はその日の終わりまで含める
 const parseDate = (value, endOfDay) => {
@@ -349,5 +509,5 @@ form.addEventListener('reset', () => {
 window.addEventListener('scroll', scheduleRender, { passive: true });
 window.addEventListener('resize', scheduleRender);
 
-initBackupPanel({ onRestored: reload });
+initBackupPanel({ onRestored: reload, onRunningChange: setDeleteLocked });
 reload();

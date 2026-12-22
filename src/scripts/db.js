@@ -102,11 +102,52 @@ export const getThumb = async (mediaId) => {
   return promisify(db.transaction('thumbs').objectStore('thumbs').get(mediaId));
 };
 
+// 縮小版を記録する。作っている間に画像の記録が削除されていたら、縮小版だけが残らないよう何もしない
 export const putThumb = async (mediaId, blob) => {
   const db = await openDb();
-  const tx = db.transaction('thumbs', 'readwrite');
-  tx.objectStore('thumbs').put({ mediaId, blob, createdAt: Date.now() });
+  const tx = db.transaction(['images', 'thumbs'], 'readwrite');
+  if (await promisify(tx.objectStore('images').getKey(mediaId)) !== undefined) {
+    tx.objectStore('thumbs').put({ mediaId, blob, createdAt: Date.now() });
+  }
   await txDone(tx);
+};
+
+// 画像の記録と縮小版を削除する。画像の記録がすべてなくなったポストの記録も削除する
+// 1 トランザクションで行い、途中で失敗したら何も削除しない。保存済みのファイルには触れない
+export const deleteImages = async (mediaIds) => {
+  const db = await openDb();
+  const tx = db.transaction(['images', 'posts', 'thumbs'], 'readwrite');
+  const images = tx.objectStore('images');
+  const posts = tx.objectStore('posts');
+  const thumbs = tx.objectStore('thumbs');
+
+  const done = txDone(tx);
+  try {
+    const postIds = new Set();
+    for (const mediaId of mediaIds) {
+      const image = await promisify(images.get(mediaId));
+      if (image) {
+        postIds.add(image.postId);
+        images.delete(mediaId);
+      }
+      thumbs.delete(mediaId);
+    }
+    for (const postId of postIds) {
+      if (await promisify(images.index('postId').count(postId)) === 0) {
+        posts.delete(postId);
+      }
+    }
+  } catch (e) {
+    // 例外だけではトランザクションは中断されず、それまでの削除が確定してしまうため、明示的に中断する
+    done.catch(() => {});
+    try {
+      tx.abort();
+    } catch (abortError) {
+      // 要求の失敗により、既に中断されている
+    }
+    throw e;
+  }
+  await done;
 };
 
 // 保存日の範囲（ミリ秒）で絞り込んだ件数。範囲を省略すると全件数
