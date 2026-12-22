@@ -12,6 +12,7 @@ const cancelButton = document.getElementById('backup-cancel');
 const closeButton = document.getElementById('backup-close');
 
 let controller = null; // 実行中の処理の AbortController
+let notifyRunning = () => {};
 
 const num = (n) => n.toLocaleString();
 
@@ -36,6 +37,7 @@ const setRunning = (running) => {
   cancelButton.hidden = !running;
   cancelButton.disabled = false;
   closeButton.hidden = running;
+  notifyRunning(running);
   // 実行中にタブを閉じようとしたら確認する
   if (running) {
     window.addEventListener('beforeunload', onBeforeUnload);
@@ -155,7 +157,9 @@ const startImport = (file, onRestored) => run(async (signal) => {
 });
 
 // onRestored: 記録が追加されたときに呼ぶ（一覧の読み込み直し）
-export const initBackupPanel = ({ onRestored }) => {
+// onRunningChange: バックアップ・復元の開始時に true、終了時に false を渡して呼ぶ
+export const initBackupPanel = ({ onRestored, onRunningChange }) => {
+  notifyRunning = onRunningChange;
   exportButton.addEventListener('click', startExport);
   importButton.addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', () => {

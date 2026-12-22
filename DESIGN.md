@@ -30,6 +30,7 @@
   - 保存日の新しい順にサムネイル・投稿者・投稿日時・保存日時・本文を表示し、ポストとオリジナル画像へのリンクを付けます
   - サムネイルは保存時に作った縮小版（220×160px の WebP）を表示します。元ポストが削除されてもサムネイルが残ります
   - 投稿者・本文（表示名を含む）・保存日で絞り込めます
+  - 1 件ずつ、または選択した複数件の記録を削除できます。保存済みのファイルは削除しません
   - 全履歴を縮小版も含めて 1 つのファイルにバックアップし、そのファイルから復元できます（下記「`scripts/backup.js`」）
 - 規模は年間約 10 万件を前提としています（下記「保存履歴の規模」）
 
@@ -364,7 +365,8 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
 - `getImage(mediaId)` / `getPost(postId)`
 - `putSavedImage(image, post)`: 画像とポストを 1 トランザクションで記録
 - `setImageDownloadId(mediaId, downloadId)`: 記録に `downloadId` を書き足す（`downloadId` のない既存の記録を履歴ページで引き直したとき）
-- `getThumb(mediaId)` / `putThumb(mediaId, blob)`: 縮小版の読み書き
+- `getThumb(mediaId)` / `putThumb(mediaId, blob)`: 縮小版の読み書き。`putThumb()` は、`images` に記録があるときだけ書き込む（縮小版の作成中に記録が削除されたとき、縮小版だけが残らないようにするため）
+- `deleteImages(mediaIds)`: `images` の記録と対応する `thumbs` を削除し、画像の記録がすべてなくなったポストの `posts` も削除する。1 トランザクションで行い、途中で失敗したら何も削除しない
 - `countImages({ savedFrom, savedTo })`: 件数（保存日の範囲指定可）
 - `listImages({ limit, after, savedFrom, savedTo })`: 保存日の新しい順に `limit` 件。`after` に前ページ最後の `{ savedAt, mediaId }` を渡すと続き（`savedAtMediaId` インデックスのカーソル）
 - `countRecords(storeName)` / `listRecords(storeName, { limit, afterKey })`: ストアの全件数と、キーの順に一定件数ずつの読み出し（バックアップ用）
@@ -406,6 +408,14 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
   - 見つからない（ダウンロード履歴が消されている）・ファイルが削除されている（`exists: false`）ときは、カードに「ファイルが見つかりません」と表示し、`chrome.downloads.showDefaultFolder()` で Downloads フォルダを開く。`exists` は Chrome が `search()` 時に確かめる値のため、古いことがある
   - ファイルを直接開く `chrome.downloads.open` は使わない（`downloads.open` 権限の追加が必要なため）。`file://` リンクは拡張機能ページから開けない
   - #17（File System Access API）で Downloads 以外に保存するようになったら、`showSavedFile()` の中身を差し替える
+- **記録の削除**: カードの「削除」（1 件）と、カード左上のチェックボックスで選んだ複数件の「選択した記録を削除」（選択中だけ画面下に出るバー）
+  - どちらも件数を示すダイアログで確認してから `deleteImages()` で削除する。元に戻す機能はない。保存済みのファイルは消さない
+  - 選択状態は `mediaId` の `Set` で持つ。仮想スクロールでカードが DOM から外れても保たれる
+  - 絞り込みを変えたとき・復元で一覧を読み込み直したときは、一覧に出ていない記録を誤って削除しないよう選択を解除する。「すべて選択」は、誤操作の影響が大きいため用意していない
+  - 削除後は一覧を読み込み直さず、該当するカードだけを取り除いて詰め、件数を減らす（スクロール位置を保つため）
+  - 失敗したときはダイアログに理由を表示し、選択と一覧はそのまま残す
+  - バックアップ・復元の実行中は削除できない（`images`・`posts` を分けて読み書きするため、間に削除が入ると元ポストのない画像ができる）
+  - 削除した画像は未保存として扱われ、Preview ボタンから開き直すと再び保存できる（元ポスト情報が必要なため、画像 URL を直接開いた場合は保存できない）
 
 ### `scripts/backup.js` / `scripts/backup-panel.js`
 
@@ -568,7 +578,7 @@ urlObj.searchParams.set('name', 'orig');
 
 ## バージョン情報
 
-- **現在のバージョン**: 0.2.6
+- **現在のバージョン**: 0.2.7
 - **Manifest Version**: 3
 - **対応ブラウザ**: Chrome（MV3対応）
 
