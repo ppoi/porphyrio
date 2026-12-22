@@ -223,27 +223,38 @@ const collectAllImages = async () => {
 };
 
 // 画像（{ src, index }）をオリジナルサイズで新規タブに開く
+// タブを開く順序を保証するため、全画像を 1 つのメッセージで送る（順序とアクティブ化はワーカーが行う）
 const sendOpenOriginalImages = (images, post) => {
-  console.log('[porphyrio] opening original images, total:', images.length);
+  // 各画像URLに name=orig を追加する（index はポスト内の位置なので振り直さない）
+  const originals = images
+    .map(({ src, index }) => ({ url: setOriginalParam(src), index }))
+    .filter(({ url }) => url);
+  console.log('[porphyrio] opening original images:', originals);
 
-  // 各画像URLに name=orig を追加して新規タブで開く
-  images.forEach(({ src, index }) => {
-    const originalUrl = setOriginalParam(src);
-
-    if (originalUrl) {
-      console.log('[porphyrio] sending message to open:', originalUrl);
-
-      chrome.runtime.sendMessage({
-        action: 'openOriginalImage',
-        url: originalUrl,
-        index,
-        post
-      });
-    }
-  });
+  chrome.runtime.sendMessage({ action: 'openOriginalImages', images: originals, post });
 };
 
-// ダイアログ内の全画像をオリジナルサイズで新規タブに開き、ダイアログを閉じる
+// Media Viewer を閉じ、元の画面に戻るまで待つ
+const closeMediaDialog = async (timeoutMs = 2000) => {
+  const closeBtn = document.querySelector('div[role="dialog"] button[aria-label="Close"]');
+  if (!closeBtn) {
+    console.warn('[porphyrio] close button not found');
+    return;
+  }
+  console.log('[porphyrio] clicking close button');
+  closeBtn.click();
+
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (!document.querySelector('div[role="dialog"]') && !isPhotoPage()) {
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  console.warn('[porphyrio] media dialog did not close');
+};
+
+// ダイアログ内の全画像を集め、ダイアログを閉じてからオリジナルサイズで新規タブに開く
 // （アクションバーのボタンで、ポスト内から全画像を読み取れないときのフォールバック）
 const openOriginalImages = async () => {
   // 元ポスト情報（スライドを進める前の URL から読み取る）
@@ -258,20 +269,10 @@ const openOriginalImages = async () => {
     return;
   }
 
+  // 画像のタブがアクティブになるとこのページは背面に回り、タイマーや描画が抑制されるため、
+  // 先に Media Viewer を閉じてから開く
+  await closeMediaDialog();
   sendOpenOriginalImages(images, post);
-
-  // 新規タブが作成されるまで待機してからダイアログを閉じる
-  console.log('[porphyrio] waiting for tabs to be created');
-  await new Promise(resolve => setTimeout(resolve, 500));
-
-  // 閉じるボタンをクリック
-  const closeBtn = document.querySelector('div[role="dialog"] button[aria-label="Close"]');
-  if (closeBtn) {
-    console.log('[porphyrio] clicking close button');
-    closeBtn.click();
-  } else {
-    console.warn('[porphyrio] close button not found');
-  }
 };
 
 // ---- TL / ポスト画面のアクションバーに置くオリジナル画像ボタン ----

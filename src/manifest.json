@@ -1,7 +1,7 @@
 {
   "name": "Porphyrio",
   "description": "飛べない青い鳥",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "manifest_version": 3,
   "permissions": [
     "downloads",

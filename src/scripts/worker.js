@@ -39,15 +39,33 @@ const getImageStatus = async (mediaId) => {
   return { saved: !!saved, saving: !!pending, hasContext: !!ctx };
 };
 
-// 元ポスト情報を一時保存し、画像を新規タブで開く
-const openOriginalImage = async (message) => {
-  const parsed = parseMediaUrl(message.url);
-  if (parsed && message.post) {
-    await chrome.storage.session.set({
-      [`ctx:${parsed.mediaId}`]: { post: message.post, index: message.index || 1, ext: parsed.ext },
-    });
+// 元ポスト情報を一時保存し、ポストの全画像を新規タブで開く
+// タブは最後の画像から順に作り（左から N, …, 2, 1）、最後に 1 枚目のタブをアクティブにする
+// ウィンドウのフォーカスは変えない（前面に出さない）
+const openOriginalImages = async ({ images, post }, sender) => {
+  // 画像ページは読み込み時に元ポスト情報の有無を問い合わせるため、タブを開く前に全画像分を保存する
+  const contexts = {};
+  for (const { url, index } of images) {
+    const parsed = parseMediaUrl(url);
+    if (parsed && post) {
+      contexts[`ctx:${parsed.mediaId}`] = { post, index: index || 1, ext: parsed.ext };
+    }
   }
-  await chrome.tabs.create({ url: message.url, active: false });
+  await chrome.storage.session.set(contexts);
+
+  // 並び順を保証するため、1 つずつ作成の完了を待つ
+  let lastTab = null;
+  for (const { url } of [...images].sort((a, b) => b.index - a.index)) {
+    try {
+      lastTab = await chrome.tabs.create({ url, active: false, windowId: sender.tab.windowId });
+    } catch (e) {
+      console.warn('[porphyrio] failed to open tab:', url, e);
+    }
+  }
+  // 最後に開けたタブ = 開けた画像のうち index が最小のもの
+  if (lastTab) {
+    await chrome.tabs.update(lastTab.id, { active: true });
+  }
 };
 
 const saveImage = async (message, sender) => {
@@ -151,7 +169,7 @@ chrome.downloads.onChanged.addListener(async (delta) => {
 });
 
 const handlers = {
-  openOriginalImage,
+  openOriginalImages,
   getImageStatus: (message) => getImageStatus(message.mediaId),
   saveImage,
   closeTab: (message, sender) => (sender.tab ? chrome.tabs.remove(sender.tab.id) : null),

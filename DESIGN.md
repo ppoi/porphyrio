@@ -6,8 +6,9 @@
 - `https://x.com/*` の TL・ポスト画面で、画像付きポストのアクションバー（ブックマークボタンの左）に **Preview** ボタン（Material Symbols Outlined の `preview` アイコン）が表示されます
   - サイズ・色・ホバー表示は右隣の Share ボタンと同じ（TL: 36px / ポスト画面: 40px）
 - **Preview ボタンの動作**: クリックすると、ポストの全画像のオリジナル版を新規タブで表示します（複数画像の場合、複数タブが開く）
+  - タブは最後の画像から逆順に並べ（左から N, …, 2, 1）、1枚目のタブをウィンドウ内でアクティブにする。ウィンドウ自体は前面に出さない（下記「複数タブ作成」）
   - **直接開く**（`collectImagesFromArticle()`）: ポスト内の画像リンク（`/{screenName}/status/{postId}/photo/{n}`）の `img` から全画像 URL を読み取れた場合は、Media Viewer を開かずに開く
-  - **フォールバック**（`openOriginalImages()`）: 次の場合は、ポストの画像をクリックして Media Viewer（`div[role="dialog"]`）を開き、スライドを送りながら全画像 URL を集め（`collectAllImages()`）、最後に Media Viewer を閉じる
+  - **フォールバック**（`openOriginalImages()`）: 次の場合は、ポストの画像をクリックして Media Viewer（`div[role="dialog"]`）を開き、スライドを送りながら全画像 URL を集め（`collectAllImages()`）、Media Viewer を閉じてから開く
     - 画像番号が 1..N の連番にならない（動画など画像以外のメディアが間にある、画像が読み込まれていない）
     - カルーセルに画像リンクのないスライドがある
     - 同じポストに動画がある
@@ -49,7 +50,7 @@
 
 **権限**:
 - `downloads`: 画像ダウンロード機能に必要
-- `tabs`: タブ操作（作成・削除）に必要
+- `tabs`: タブ操作（作成・アクティブ化・削除）に必要
 - `storage`: 保存前の元ポスト情報・保存中のダウンロードを `chrome.storage.session` に一時保存するために必要
 - `unlimitedStorage`: 保存履歴（IndexedDB）がブラウザの容量逼迫時に削除されないようにするため
 
@@ -206,33 +207,29 @@ collectAllImages() 実行
   ├─ ...（繰り返し）
   └─ 全スライド分取得 / スライドが進まない / Next ボタンなし / 20回超過 → 終了
   ↓
+closeMediaDialog(): Close ボタン（div[role="dialog"] button[aria-label="Close"]）をクリックし、
+ダイアログが閉じて元のページに戻るまで待つ（最大 2 秒）
+  ↓
 URL API で name=orig を設定
   ↓
-chrome.runtime.sendMessage() で各 URL を送信
+chrome.runtime.sendMessage() で全画像を 1 つのメッセージで送信
   ↓
-各バックグラウンドワーカーが新規タブを作成
-  ↓
-500ms 待機（タブ作成完了を待つ）
-  ↓
-Close ボタン（div[role="dialog"] button[aria-label="Close"]）をクリック
-  ↓
-ダイアログが閉じて元のページに戻る
+バックグラウンドワーカーが新規タブを作成し、1枚目のタブをアクティブにする
 ```
 
 **フォールバック時の処理**:
 - `collectAllImages()` で全画像 URL を非同期に取得
 - URL API を使用してクエリパラメータ `name` を `orig` に設定（既存パラメータ重複回避）
-- 各 URL を `chrome.runtime.sendMessage()` でバックグラウンドワーカーに送信
-- 複数画像の場合は複数タブが開く
-- 500ms 待機してタブ作成完了を待つ
-- dialog 内の Close ボタン（`div[role="dialog"] button[aria-label="Close"]`）をクリックしてダイアログを閉じる
-- Close ボタンが見つからない場合は warn ログを出力
+- dialog 内の Close ボタン（`div[role="dialog"] button[aria-label="Close"]`）をクリックし、dialog がなくなり URL が photo ページでなくなるまで待つ（`closeMediaDialog()`）
+  - 画像のタブがアクティブになると x.com のタブは背面に回り、タイマーや描画が抑制されるため、タブを開く前に閉じる
+  - Close ボタンが見つからない場合や、2 秒以内に閉じない場合は warn ログを出力し、画像はそのまま開く
+- 全画像を `chrome.runtime.sendMessage()` で 1 つのメッセージにまとめてバックグラウンドワーカーに送信
 
 **重要な仕様**:
 - **URL チェック**: Media Viewer が開いたことを `/status/*/photo/*` パターンで確認
 - **Set で重複管理**: 同一画像（`/media/{id}` が同じもの）を複数回追加しない
 - **500ms 待機** (collectAllImages内): X の SPA で DOM が更新されるまでの時間
-- **500ms 待機** (ダイアログ内): タブ作成完了を待ってからダイアログを閉じる
+- **最大 2 秒待機** (closeMediaDialog内): 100ms ごとに、ダイアログが閉じて元のページに戻ったかを確認する
 - **最大20回制限**: 無限ループ防止（1ポストの画像は最大4枚だが余裕を持たせる）
 - **スライド前進チェック**: クリック後に URL の `/photo/{n}` が変わらなければ終了
 - **URL API 使用**: クエリパラメータの重複を回避
@@ -254,7 +251,7 @@ Close ボタン（div[role="dialog"] button[aria-label="Close"]）をクリッ�
 
 | action | 送信元 | 内容 |
 |------|------|------|
-| `openOriginalImage` | original-image-button.js | `{ url, index, post }`。元ポスト情報を `ctx:{mediaId}` に一時保存し、新規タブで開く |
+| `openOriginalImages` | original-image-button.js | `{ images: [{ url, index }], post }`。全画像の元ポスト情報を `ctx:{mediaId}` に一時保存し、新規タブで逆順に開いて 1枚目をアクティブにする |
 | `getImageStatus` | save-button.js | `{ mediaId }` → `{ saved, saving, hasContext }` |
 | `saveImage` | save-button.js | `{ imageUrl }` → `{ ok, reason }` |
 | `closeTab` | save-button.js | 送信元タブを閉じる |
@@ -284,14 +281,17 @@ chrome.downloads.onChanged
   └─ interrupted: 記録しない → タブに imageSaveFailed を通知
 ```
 
-**処理タイプ2: オリジナル画像表示** (`openOriginalImage`)
+**処理タイプ2: オリジナル画像表示** (`openOriginalImages`)
 
 ```
-[メッセージ受信: { action: 'openOriginalImage', url: "...?name=orig", index, post }]
+[メッセージ受信: { action: 'openOriginalImages', images: [{ url: "...?name=orig", index }], post }]
   ↓
-chrome.storage.session に ctx:{mediaId} = { post, index, ext } を保存
+chrome.storage.session に全画像の ctx:{mediaId} = { post, index, ext } を保存
   ↓
-chrome.tabs.create({ url: message.url, active: false })
+index の降順に 1 つずつ、作成完了を待ちながら
+chrome.tabs.create({ url, active: false, windowId: 送信元タブのウィンドウ })
+  ↓
+最後に開けたタブ（index が最小）を chrome.tabs.update(tabId, { active: true }) でアクティブにする
 ```
 
 **タブ自動クローズの仕様**:
@@ -304,7 +304,12 @@ chrome.tabs.create({ url: message.url, active: false })
   - その後タブを削除
 
 **複数タブ作成**:
-- コンテンツスクリプトから複数の `message` を受け取った場合、各 URL ごとに新規タブを作成
+- 並びは左から N, …, 2, 1。右側のタブから順に見ていくと 1枚目から見られるようにするため
+- 画像ごとにメッセージを分けると並行して処理され、作成順が保証されないため、1 つのメッセージで受け取って順番に作る
+- Preview ボタンを押したウィンドウ（`sender.tab.windowId`）に開く。指定しないと、最後にアクティブだったウィンドウに開いてしまう
+- `chrome.windows.update()` は呼ばない（別のウィンドウで作業中でも前面に出さない）
+- 一部のタブを開けなかった場合はログに出し、残りの画像を開く。アクティブにするのは、開けた画像のうち `index` が最小のもの
+- `index` はポスト内の位置のまま扱う（ファイル名と履歴に使うため、開く順に振り直さない）
 
 **デバッグ機能**:
 - コンソールログ出力: `[porphyrio]` プレフィックス付き
@@ -313,7 +318,7 @@ chrome.tabs.create({ url: message.url, active: false })
 
 ### 元ポスト情報の読み取り（`original-image-button.js` の `capturePostInfo()`）
 
-Preview ボタン（アクションバー）を押した時点で読み取り、`openOriginalImage` に付けて送る。
+Preview ボタン（アクションバー）を押した時点で読み取り、`openOriginalImages` に付けて送る。
 直接開く場合は画像リンクの `href` から求めたパス、フォールバック時は Media Viewer を開いたときの URL（`location.pathname`）を使う。
 
 | 項目 | 取得元 |
@@ -466,7 +471,7 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
                │ collectImagesFromArticle() で全画像 URL を取得
                │ （読み取れなければ Media Viewer を開いて
                │   collectAllImages() で取得）
-               │ [複数URL送信]
+               │ [全画像を 1 つのメッセージで送信]
                │ chrome.runtime.sendMessage()
                ↓
 ┌──────────────────────────────┐
@@ -474,8 +479,9 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
 │ (worker.js)                  │
 │ chrome.runtime.onMessage()   │
 └──────────────┬───────────────┘
-               │ action: 'openOriginalImage'
-               │ chrome.tabs.create()
+               │ action: 'openOriginalImages'
+               │ chrome.tabs.create()（逆順に 1 つずつ）
+               │ chrome.tabs.update()（1枚目をアクティブに）
                ↓
         [複数タブ作成]
           各タブに
@@ -562,7 +568,7 @@ urlObj.searchParams.set('name', 'orig');
 
 ## バージョン情報
 
-- **現在のバージョン**: 0.2.5
+- **現在のバージョン**: 0.2.6
 - **Manifest Version**: 3
 - **対応ブラウザ**: Chrome（MV3対応）
 
