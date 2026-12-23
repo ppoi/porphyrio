@@ -78,6 +78,9 @@ const mediaId = (location.pathname.match(/^\/media\/([^/.]+)/) || [])[1];
 // 画像の状態: loading → unsaved / saving / saved、元ポストが分からない場合は unavailable
 let state = 'loading';
 
+// このタブで保存を実行したが、別のタブで保存中だったため、その完了を待っているか（完了したらタブを閉じる）
+let waitingForOtherTab = false;
+
 let saveButton = null;
 let saveIconPath = null;
 let messageElement = null;
@@ -125,6 +128,7 @@ const closeTab = () => {
 // 保存ボタン・ダブルクリックの動作
 //   未保存: 保存する（保存が完了したらワーカーがタブを閉じる）
 //   保存済み: 保存せずにタブを閉じる
+//   別のタブで保存中: 保存せずに完了を待ち、完了したらタブを閉じる
 //   読み込み中・保存中・元ポスト不明: 何もしない
 const saveImage = async () => {
   if (state === 'saved') {
@@ -147,7 +151,12 @@ const saveImage = async () => {
     if (result && result.reason === 'saved') {
       setState('saved');
     } else if (result && result.reason === 'saving') {
-      setState('saving');
+      // 完了・失敗の通知がこの応答より先に届いていたら、state はもう saving ではない
+      if (state === 'saved') {
+        closeTab();
+      } else if (state === 'saving') {
+        waitingForOtherTab = true;
+      }
     } else if (result && result.reason === 'no-context') {
       setState('unavailable');
     } else {
@@ -157,14 +166,21 @@ const saveImage = async () => {
   }
 };
 
-// 保存の完了・失敗の通知
+// 保存の完了・失敗の通知（同じ画像を開いているすべてのタブに届く）
 chrome.runtime.onMessage.addListener((message) => {
   if (message.mediaId !== mediaId) {
     return;
   }
   if (message.action === 'imageSaved') {
     setState('saved');
-  } else if (message.action === 'imageSaveFailed') {
+    showMessage(null);
+    // 保存を始めたタブはワーカーが閉じる。保存を実行していないタブは閉じない
+    if (waitingForOtherTab) {
+      waitingForOtherTab = false;
+      closeTab();
+    }
+  } else if (message.action === 'imageSaveFailed' && (state === 'saving' || state === 'loading')) {
+    waitingForOtherTab = false;
     setState('unsaved');
     showMessage(message.message);
   }
@@ -217,6 +233,9 @@ const loadStatus = async () => {
   }
   const status = await chrome.runtime.sendMessage({ action: 'getImageStatus', mediaId });
   console.log('[porphyrio] image status:', status);
+  if (state !== 'loading') {
+    return; // 完了・失敗の通知が先に届いた。応答のほうが古いため使わない
+  }
   if (status.saved) {
     setState('saved');
   } else if (status.saving) {

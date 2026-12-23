@@ -54,7 +54,7 @@
 **権限**:
 - `downloads`: 画像ダウンロード機能に必要
 - `nativeMessaging`: Downloads 以外のフォルダへの保存・ファイルの移動・エクスプローラーでの表示を、補助アプリに任せるため（下記「補助アプリ」）。Chrome が警告を表示する権限のため、追加時に承認が必要になることがある
-- `tabs`: タブ操作（作成・アクティブ化・削除）に必要
+- `tabs`: タブ操作（作成・アクティブ化・削除）と、同じ画像を開いているタブを URL で探すために必要
 - `storage`: 保存前の元ポスト情報・保存中のダウンロードを `chrome.storage.session` に一時保存するため、画像の保存先を `chrome.storage.local` に記録するために必要
 - `unlimitedStorage`: 保存履歴（IndexedDB）がブラウザの容量逼迫時に削除されないようにするため
 
@@ -89,7 +89,7 @@
 
 | 要素 | 動作 | 説明 |
 |------|------|------|
-| **保存ボタン** | クリック | 未保存: 保存する（完了後にワーカーがタブを閉じる）／保存済み: 保存せずにタブを閉じる |
+| **保存ボタン** | クリック | 未保存: 保存する（完了後にワーカーがタブを閉じる）／保存済み: 保存せずにタブを閉じる／別のタブで保存中: 保存せずに待ち、完了したらタブを閉じる |
 | **閉じるボタン** | クリック | ワーカーに `closeTab` を送ってタブを閉じる |
 | **ダブルクリック** | 画像（`img`）上で実行 | 保存ボタンと同じ動作。ボタン上のダブルクリックでは発火しない |
 
@@ -99,7 +99,7 @@
 |------|------|------|
 | `loading` | `library_add`（押せない） | 問い合わせ中 |
 | `unsaved` | `library_add` | 未保存で、元ポスト情報がある |
-| `saving` | `library_add`（押せない） | 保存中（ワーカーから `imageSaved` / `imageSaveFailed` を受けて変わる）。補助アプリで保存できなかったときは、`message`（理由と対処）を保存ボタンの下に表示し、`unsaved` に戻す |
+| `saving` | `library_add`（押せない） | このタブまたは別のタブで保存中。ワーカーから `imageSaved` を受けると `saved` に、`imageSaveFailed` を受けると `unsaved` に変わる。失敗の通知に `message`（理由と対処）があれば、保存ボタンの下に表示する |
 | `saved` | `library_add_check` | 保存履歴にある |
 | `unavailable` | 非表示 | 未保存で、元ポスト情報がない。ダブルクリック保存も無効 |
 
@@ -112,6 +112,12 @@
 3. バックグラウンドワーカーがダウンロードし、完了時に保存履歴へ記録
 4. 完了通知（imageSaved）で library_add_check 表示。1 秒後にワーカーがタブを閉じる
 ```
+
+**同じ画像を複数のタブで開いているとき**（完了・失敗の通知は、同じ画像のすべてのタブに届く）:
+- 保存を実行し、別のタブで保存中（`reason: 'saving'`）と応答されたタブは、`waitingForOtherTab` を立てて待つ。`imageSaved` を受けたら `closeTab` で閉じる
+- 保存を実行していないタブは、`imageSaved` を受けると `saved` の表示に変わるだけで、閉じない
+- `imageSaveFailed` は、`saving` と `loading` のタブだけが受け付けて `unsaved` になる（もう一度保存できる）。それ以外の状態のタブは変わらない
+- 通知は `saveImage` / `getImageStatus` の応答より先に届くことがある。そのときは通知で決まった状態を優先し、応答の `saving` で上書きしない。保存を実行したタブは、すでに `saved` ならその時点で閉じる
 
 **スタイル**:
 - **ボタン**: 32×32px の円（`border-radius: 50%`）、画面の端から 16px
@@ -262,10 +268,14 @@ chrome.runtime.sendMessage() で全画像を 1 つのメッセージで送信
 
 **`chrome.storage.session` のキー**（Service Worker は止まることがあるため、メモリではなくここに持つ）:
 - `ctx:{mediaId}`: Preview ボタン（アクションバー）で開いた画像の元ポスト情報 `{ post, index, ext }`。保存完了時に削除
-- `pending:{mediaId}`: 保存中の画像（二重保存の防止）
+- `pending:{mediaId}`: Downloads に保存中の画像（二重保存の防止）。履歴に記録した後、または失敗したときに削除する。記録より前に消すと、その間に別のタブから二重に保存できてしまうため
 - `dl:{downloadId}`: 保存中のダウンロードと記録する内容、送信元タブ
 
 補助アプリで保存中の画像は、メモリの `savingWithHost`（`Set`）に持つ。Service Worker が止まると保存も止まるため、`storage` に残すと「保存中」のまま戻らなくなる
+
+`getImageStatus()` は、保存中の印（`pending`・`savingWithHost`）を読んだ後に履歴を読む。逆の順だと、間に記録が終わったときに、保存済みでも保存中でもないと判定してしまう
+
+**タブへの通知** (`notifyTabs()`): `imageSaved`（`{ mediaId }`）と `imageSaveFailed`（`{ mediaId, message }`）は、保存を始めたタブだけでなく、同じ画像を開いているすべてのタブに送る。タブは `chrome.tabs.query()` で `https://pbs.twimg.com/media/{mediaId}*` の URL から探す（前方一致のため、受け取った側でも `mediaId` を確かめる）
 
 **処理タイプ1: 画像の保存** (`saveImage`)
 
@@ -282,10 +292,11 @@ chrome.downloads.download({
 })
   ↓
 chrome.downloads.onChanged
-  ├─ complete: 実際のファイルパスを取得 → images（downloadId を含む）/ posts に記録 → タブに imageSaved を通知
+  ├─ complete: 実際のファイルパスを取得 → images（downloadId を含む）/ posts に記録 → pending を削除 → 同じ画像のタブに imageSaved を通知
   │            → X の画像（name=small）から縮小版を作って thumbs に記録（失敗しても履歴ページで作り直す）
   │            → 1 秒後に送信元タブを削除（ウィンドウの最後のタブでも削除する）
-  └─ interrupted: 記録しない → タブに imageSaveFailed を通知
+  │            （記録に失敗したら pending を削除し、理由を付けて imageSaveFailed を通知。タブは閉じない）
+  └─ interrupted: 記録しない → pending を削除 → 同じ画像のタブに imageSaveFailed を通知
 ```
 
 **保存先を設定している場合** (`saveToFolder()`):
@@ -293,7 +304,7 @@ chrome.downloads.onChanged
 2. `pbs.twimg.com` から画像を取得し、8MiB ずつ補助アプリに渡して保存する
 3. 返された絶対パスを `images.filename` に記録する（`downloadId` は付けない）。以降は Downloads に保存したときと同じ（`finishSave()`）
 
-- どこかで失敗したら記録せず、`imageSaveFailed` に `message` を付けてタブに知らせる。タブは閉じない。**Downloads への自動切り替えはしない**（ファイルが散らばるため）
+- どこかで失敗したら記録せず、`imageSaveFailed` に `message` を付けて同じ画像のタブに知らせる。タブは閉じない。**Downloads への自動切り替えはしない**（ファイルが散らばるため）
 - 投稿者名が Windows の予約名（`com1` など）のときは、フォルダ名の先頭に `_` を付ける
 
 **処理タイプ2: オリジナル画像表示** (`openOriginalImages`)
@@ -319,6 +330,7 @@ chrome.tabs.create({ url, active: false, windowId: 送信元タブのウィン�
 - 動作:
   - 履歴の記録後 **1秒待機**（保存済みのアイコンを確認できるようにするため）
   - その後タブを削除
+- 同じ画像の別のタブで、保存中に保存を実行して待っていたタブは、`imageSaved` を受けて自分で `closeTab` を送って閉じる（待ち時間なし）。保存を始めたタブを先に手動で閉じていても閉じる。保存を実行していないタブは閉じない
 
 **複数タブ作成**:
 - 並びは左から N, …, 2, 1。右側のタブから順に見ていくと 1枚目から見られるようにするため
@@ -573,12 +585,12 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
                │ chrome.downloads.onChanged
                ├─ [complete]
                │   ├─ IndexedDB（images / posts）に記録
-               │   ├─ タブに imageSaved を通知 → library_add_check 表示
+               │   ├─ 同じ画像のタブに imageSaved を通知 → library_add_check 表示
                │   ├─ 1秒待機 → タブ削除
                │   └─ 縮小版を作って IndexedDB（thumbs）に記録
                │
                └─ [interrupted]
-                   └─ タブに imageSaveFailed を通知 → 未保存に戻す
+                   └─ 同じ画像のタブに imageSaveFailed を通知 → 未保存に戻す
 ```
 
 ---
@@ -709,7 +721,7 @@ File System Access API を使わないのは、フルパスを得られず「フ
 
 ## バージョン情報
 
-- **現在のバージョン**: 0.3.2
+- **現在のバージョン**: 0.3.3
 - **Manifest Version**: 3
 - **対応ブラウザ**: Chrome（MV3対応）
 

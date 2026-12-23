@@ -43,12 +43,14 @@ const avoidReserved = (name) => (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(na
 const getSession = async (key) => (await chrome.storage.session.get(key))[key];
 
 const getImageStatus = async (mediaId) => {
-  const [saved, ctx, pending] = await Promise.all([
-    getImage(mediaId),
+  const [ctx, pending] = await Promise.all([
     getSession(`ctx:${mediaId}`),
     getSession(`pending:${mediaId}`),
   ]);
-  return { saved: !!saved, saving: !!pending || savingWithHost.has(mediaId), hasContext: !!ctx };
+  const saving = !!pending || savingWithHost.has(mediaId);
+  // 保存中の印は履歴の記録後に消えるため、履歴は印より後に読む（逆だと、保存済みでも保存中でもないと誤って判定することがある）
+  const saved = await getImage(mediaId);
+  return { saved: !!saved, saving, hasContext: !!ctx };
 };
 
 // 元ポスト情報を一時保存し、ポストの全画像を新規タブで開く
@@ -80,13 +82,22 @@ const openOriginalImages = async ({ images, post }, sender) => {
   }
 };
 
-const notifyFailed = (tabId, mediaId, message) => {
-  if (tabId != null) {
-    chrome.tabs.sendMessage(tabId, { action: 'imageSaveFailed', mediaId, message }).catch(() => {});
+// 保存の完了・失敗を、同じ画像を開いているすべてのタブに知らせる（別のタブで保存を実行して待っていることがあるため）
+const notifyTabs = async (message) => {
+  try {
+    // 前方一致のため別の画像のタブも含むことがあるが、受け取った側が mediaId で見分ける
+    const tabs = await chrome.tabs.query({ url: `https://pbs.twimg.com/media/${message.mediaId}*` });
+    for (const tab of tabs) {
+      chrome.tabs.sendMessage(tab.id, message).catch(() => {});
+    }
+  } catch (e) {
+    console.warn('[porphyrio] failed to notify tabs:', message, e);
   }
 };
 
-// 保存したファイルを履歴に記録し、タブに知らせて閉じる。entry は { image, post, tabId }
+const notifyFailed = (mediaId, message) => notifyTabs({ action: 'imageSaveFailed', mediaId, message });
+
+// 保存したファイルを履歴に記録し、同じ画像のタブに知らせて、保存を始めたタブを閉じる。entry は { image, post, tabId }
 const finishSave = async (entry, file) => {
   const { mediaId } = entry.image;
   const now = Date.now();
@@ -94,11 +105,11 @@ const finishSave = async (entry, file) => {
     { ...entry.image, ...file, savedAt: now },
     { ...entry.post, capturedAt: entry.post.capturedAt || now },
   );
-  await chrome.storage.session.remove(`ctx:${mediaId}`);
+  await chrome.storage.session.remove([`ctx:${mediaId}`, `pending:${mediaId}`]);
   console.log('[porphyrio] saved', mediaId, file.filename);
 
+  notifyTabs({ action: 'imageSaved', mediaId });
   if (entry.tabId != null) {
-    chrome.tabs.sendMessage(entry.tabId, { action: 'imageSaved', mediaId }).catch(() => {});
     // 保存したらタブを自動で閉じる（ウィンドウの最後のタブでも閉じる。保存済み表示が見えるよう少し待つ）
     setTimeout(() => {
       chrome.tabs.remove(entry.tabId).catch(() => {});
@@ -141,7 +152,7 @@ const saveToFolder = async (saveDir, path, imageUrl, entry) => {
     return { ok: true };
   } catch (e) {
     console.error('[porphyrio] save error', mediaId, e);
-    notifyFailed(entry.tabId, mediaId, e.message);
+    notifyFailed(mediaId, e.message);
     return { ok: false, reason: 'save-error', message: e.message };
   } finally {
     savingWithHost.delete(mediaId);
@@ -196,6 +207,7 @@ const saveImage = async (message, sender) => {
   } catch (e) {
     console.log('[porphyrio] download error', e);
     await chrome.storage.session.remove(`pending:${mediaId}`);
+    notifyFailed(mediaId);
     return { ok: false, reason: 'download-error' };
   }
   console.log('[porphyrio] downloadId', downloadId, filename);
@@ -214,16 +226,25 @@ chrome.downloads.onChanged.addListener(async (delta) => {
   if (!entry) {
     return; // porphyrio 以外のダウンロード
   }
-  await chrome.storage.session.remove([key, `pending:${entry.mediaId}`]);
+  const { mediaId } = entry;
+  await chrome.storage.session.remove(key);
 
   if (delta.state.current === 'interrupted') {
     console.log('[porphyrio] download interrupted', delta.id);
-    notifyFailed(entry.tabId, entry.mediaId);
+    await chrome.storage.session.remove(`pending:${mediaId}`);
+    notifyFailed(mediaId);
     return;
   }
 
-  const [item] = await chrome.downloads.search({ id: delta.id });
-  await finishSave(entry, { filename: item ? item.filename : null, downloadId: delta.id });
+  try {
+    const [item] = await chrome.downloads.search({ id: delta.id });
+    // pending は、二重に保存しないよう、履歴に記録した後に finishSave() で消す
+    await finishSave(entry, { filename: item ? item.filename : null, downloadId: delta.id });
+  } catch (e) {
+    console.error('[porphyrio] failed to record', mediaId, e);
+    await chrome.storage.session.remove(`pending:${mediaId}`);
+    notifyFailed(mediaId, `保存履歴に記録できませんでした（${e.message}）`);
+  }
 });
 
 const handlers = {
