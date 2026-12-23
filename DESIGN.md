@@ -591,7 +591,7 @@ urlObj.searchParams.set('name', 'orig');
 
 `src/` の内容をデプロイ先（既定は `C:\Porphyrio\chrome-extension`。`-Destination` で変更可）に反映する。Windows PowerShell 5.1 と Windows 標準の `robocopy` だけを使う。
 
-- `robocopy /MIR` で、`src/` にないファイルはデプロイ先からも削除する
+- `robocopy /MIR` で、`src/` にないファイルはデプロイ先からも削除する。日時とサイズが同じファイルは `robocopy` が飛ばすため、反映後にハッシュを比べ、内容が違うものをコピーし直す
 - 次の場合は、何も変えずに中止する（終了コード 1）
   - デプロイ先が空でなく、`manifest.json` の `name` と `key` が `src/` と一致しない（`key` のない 0.2.7 以前の Porphyrio が置かれている場合も中止する）
   - デプロイ先が Git のワークスペースの中にある（開発用の `src/` を上書きしないため）
