@@ -75,6 +75,15 @@
         opacity: 0.5;
         cursor: default;
       }
+      .favorites-only {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .favorites-only input {
+        margin: 0;
+        accent-color: var(--primary);
+      }
       .backup-buttons {
         display: flex;
         gap: 8px;
@@ -153,6 +162,32 @@
         margin: 0;
         accent-color: var(--primary);
         cursor: pointer;
+      }
+      /* 明るい画像・暗い画像のどちらの上でも見えるよう、背景を付ける */
+      .card .favorite {
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        color: #fff;
+        background: rgba(0, 0, 0, 0.6);
+        border-radius: 50%;
+      }
+      .card .favorite:hover {
+        background: rgba(0, 0, 0, 0.8);
+      }
+      .card .favorite[aria-pressed="true"] {
+        color: #ffd54f;
+      }
+      .card .favorite svg {
+        width: 20px;
+        height: 20px;
+        fill: currentColor;
       }
       .card .thumb {
         display: block;
@@ -324,6 +359,7 @@
         <input type="search" id="keyword" placeholder="本文・表示名" size="18">
         <label>保存日 <input type="date" id="saved-from"></label>
         <label>〜 <input type="date" id="saved-to"></label>
+        <label class="favorites-only"><input type="checkbox" id="favorites-only"> お気に入りのみ</label>
         <button type="submit">絞り込み</button>
         <button type="reset">クリア</button>
       </form>

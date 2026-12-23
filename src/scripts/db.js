@@ -2,8 +2,9 @@
 //
 // ストア:
 //   images: 保存した画像 1 件ごと（キー: mediaId）
-//     { mediaId, postId, index, ext, filename, downloadId, savedAt }
+//     { mediaId, postId, index, ext, filename, downloadId, savedAt, favoritedAt }
 //     downloadId は chrome.downloads の ID（保存先フォルダを開くのに使う）。0.2.4 より前の記録と、補助アプリで保存・移動した記録にはない
+//     favoritedAt はお気に入りにした日時（ミリ秒）。お気に入りでない記録にはない
 //     インデックス: postId, savedAtMediaId（[savedAt, mediaId]、新しい順のページングに使う）
 //   posts:  元ポスト 1 件ごと（キー: postId）。1 ポストに複数画像があるため画像と分けて持つ
 //     { postId, url, screenName, displayName, postedAt, text, capturedAt }
@@ -13,6 +14,7 @@
 
 const DB_NAME = 'porphyrio';
 const DB_VERSION = 2;
+const FAVORITES_SCAN_SIZE = 1000;
 
 let dbPromise = null;
 
@@ -94,6 +96,25 @@ export const setImageDownloadId = async (mediaId, downloadId) => {
     image.downloadId = downloadId;
     store.put(image);
   }
+  await txDone(tx);
+};
+
+// お気に入りにする（favoritedAt は日時のミリ秒）・外す（null）
+// 別のタブで削除された記録は作り直さず、例外を投げる
+export const setImageFavorite = async (mediaId, favoritedAt) => {
+  const db = await openDb();
+  const tx = db.transaction('images', 'readwrite');
+  const store = tx.objectStore('images');
+  const image = await promisify(store.get(mediaId));
+  if (!image) {
+    throw new Error('記録が削除されています');
+  }
+  if (favoritedAt != null) {
+    image.favoritedAt = favoritedAt;
+  } else {
+    delete image.favoritedAt;
+  }
+  store.put(image);
   await txDone(tx);
 };
 
@@ -244,9 +265,36 @@ export const listImages = async ({ limit = 100, after = null, savedFrom = null, 
   return attachPosts(db, images);
 };
 
+// お気に入りの画像をすべて返す（保存日の新しい順）
+// インデックスがないため、保存日の範囲の記録を一定件数ずつ読んで探す
+const listFavorites = async ({ savedFrom = null, savedTo = null }) => {
+  const db = await openDb();
+  const upper = [savedTo != null ? savedTo : Infinity, []];
+  const favorites = [];
+  let lower = [savedFrom != null ? savedFrom : -Infinity];
+  let records = [];
+  do {
+    if (indexedDB.cmp(lower, upper) > 0) {
+      break;
+    }
+    const index = db.transaction('images').objectStore('images').index('savedAtMediaId');
+    records = await promisify(index.getAll(IDBKeyRange.bound(lower, upper, true), FAVORITES_SCAN_SIZE));
+    favorites.push(...records.filter(image => image.favoritedAt != null));
+    if (records.length > 0) {
+      const last = records[records.length - 1];
+      lower = [last.savedAt, last.mediaId];
+    }
+  } while (records.length === FAVORITES_SCAN_SIZE);
+  return attachPosts(db, favorites.reverse());
+};
+
 // 投稿者・本文キーワードで絞り込んで、該当する画像をすべて返す（保存日の新しい順）
+// favoritesOnly を指定すると、お気に入りだけに絞り込む（投稿者・キーワードがなければ images を全件走査する）
 // 投稿者は posts.screenName インデックスで引く。キーワードはインデックスがないため posts を全件走査する
-export const searchImages = async ({ screenName = '', keyword = '', savedFrom = null, savedTo = null } = {}) => {
+export const searchImages = async ({ screenName = '', keyword = '', savedFrom = null, savedTo = null, favoritesOnly = false } = {}) => {
+  if (favoritesOnly && !screenName && !keyword) {
+    return listFavorites({ savedFrom, savedTo });
+  }
   const db = await openDb();
   const tx = db.transaction(['posts', 'images']);
   const posts = tx.objectStore('posts');
@@ -276,6 +324,7 @@ export const searchImages = async ({ screenName = '', keyword = '', savedFrom = 
   for (const postId of postsById.keys()) {
     const list = await promisify(byPost.getAll(postId));
     for (const image of list) {
+      if (favoritesOnly && image.favoritedAt == null) continue;
       if (savedFrom != null && image.savedAt < savedFrom) continue;
       if (savedTo != null && image.savedAt > savedTo) continue;
       image.post = postsById.get(postId);
