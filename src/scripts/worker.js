@@ -6,7 +6,7 @@ console.log('[porphyrio] worker.js loaded');
 
 // chrome.storage.session のキー
 //   ctx:{mediaId} … Preview ボタン（アクションバー）で開いた画像の元ポスト情報 { post, index, ext }
-//   dl:{downloadId} … 保存中のダウンロード { mediaId, image, post, tabId, windowTabCount }
+//   dl:{downloadId} … 保存中のダウンロード { mediaId, image, post, tabId }
 //   pending:{mediaId} … Downloads に保存中の画像（二重保存の防止）
 // Service Worker は止まることがあるため、メモリではなく storage.session に持つ
 
@@ -86,7 +86,7 @@ const notifyFailed = (tabId, mediaId, message) => {
   }
 };
 
-// 保存したファイルを履歴に記録し、タブに知らせて閉じる。entry は { image, post, tabId, windowTabCount }
+// 保存したファイルを履歴に記録し、タブに知らせて閉じる。entry は { image, post, tabId }
 const finishSave = async (entry, file) => {
   const { mediaId } = entry.image;
   const now = Date.now();
@@ -99,12 +99,10 @@ const finishSave = async (entry, file) => {
 
   if (entry.tabId != null) {
     chrome.tabs.sendMessage(entry.tabId, { action: 'imageSaved', mediaId }).catch(() => {});
-    // 保存したらタブを自動で閉じる（送信元ウィンドウに他のタブがある場合のみ。保存済み表示が見えるよう少し待つ）
-    if (entry.windowTabCount > 1) {
-      setTimeout(() => {
-        chrome.tabs.remove(entry.tabId).catch(() => {});
-      }, 1000);
-    }
+    // 保存したらタブを自動で閉じる（ウィンドウの最後のタブでも閉じる。保存済み表示が見えるよう少し待つ）
+    setTimeout(() => {
+      chrome.tabs.remove(entry.tabId).catch(() => {});
+    }, 1000);
   }
 
   // 履歴ページ用の縮小版を作る。失敗しても、履歴ページで表示したときに作り直す
@@ -173,14 +171,11 @@ const saveImage = async (message, sender) => {
   const ext = ctx.ext || parsed.ext;
   const folder = sanitize(post.screenName);
   const name = `${post.postId}_${index}.${ext}`;
-  // 送信元タブのウィンドウにあるタブ数（自動クローズの判定に使う）
-  const windowTabs = sender.tab ? await chrome.tabs.query({ windowId: sender.tab.windowId }) : [];
 
   const entry = {
     image: { mediaId, postId: post.postId, index, ext },
     post,
     tabId: sender.tab ? sender.tab.id : null,
-    windowTabCount: windowTabs.length,
   };
 
   const saveDir = await getSaveDir();
