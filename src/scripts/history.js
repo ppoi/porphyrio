@@ -1,5 +1,5 @@
 import { initBackupPanel, setBackupLocked } from './backup-panel.js';
-import { countImages, deleteImages, listImages, searchImages, setImageDownloadId } from './db.js';
+import { countImages, deleteImages, listImages, searchImages, setImageDownloadId, setImageFavorite } from './db.js';
 import { getSaveDir, isHostUnavailable, showWithHost } from './native.js';
 import { initSaveLocationPanel, setLocationLocked } from './save-location-panel.js';
 import { generateThumbnail, loadThumbnail, mediaUrl } from './thumbnail.js';
@@ -7,7 +7,7 @@ import { generateThumbnail, loadThumbnail, mediaUrl } from './thumbnail.js';
 // 保存履歴ページ
 // 年間約 10 万件を前提に、全件を一度に読み込まない・全件を DOM にしない作りにしている
 //   - 絞り込みなし: 保存日の新しい順に PAGE_SIZE 件ずつ、スクロールに合わせて読み込む
-//   - 絞り込みあり: 該当分をまとめて読み込む（投稿者はインデックス、本文は posts の全件走査）
+//   - 絞り込みあり: 該当分をまとめて読み込む（投稿者はインデックス、本文は posts、お気に入りは images の全件走査）
 //   - 表示: 固定サイズのカードを格子状に並べ、画面に見えている行だけ DOM にする（仮想スクロール）
 
 const PAGE_SIZE = 100;
@@ -17,6 +17,7 @@ const viewport = document.getElementById('viewport');
 const statusEl = document.getElementById('status');
 const countEl = document.getElementById('count');
 const form = document.getElementById('filters');
+const favoritesOnlyBox = document.getElementById('favorites-only');
 const selectionBar = document.getElementById('selection-bar');
 const selectionCountEl = document.getElementById('selection-count');
 const selectionClearButton = document.getElementById('selection-clear');
@@ -224,6 +225,70 @@ const createSelectBox = (image) => {
   return el('label', { className: 'select', title: '選択' }, [checkbox]);
 };
 
+// Material Symbols Outlined の star（wght 400, GRAD 0, opsz 24）、viewBox "0 -960 960 960"
+const STAR_OUTLINE = 'm354-287 126-76 126 77-33-144 111-96-146-13-58-136-58 135-146 13 111 97-33 143ZM233-120l65-281L80-590l288-25 112-265 112 265 288 25-218 189 65 281-247-149-247 149Zm247-350Z';
+const STAR_FILLED = 'm233-120 65-281L80-590l288-25 112-265 112 265 288 25-218 189 65 281-247-149-247 149Z';
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+// お気に入りを書き込み中の mediaId（続けて押せないようにする。カードを作り直しても保つため、ここに持つ）
+const favoriteSaving = new Set();
+
+const updateFavoriteButton = (button, image) => {
+  const isFavorite = image.favoritedAt != null;
+  button.setAttribute('aria-pressed', String(isFavorite));
+  button.title = isFavorite ? 'お気に入りから外す' : 'お気に入りにする';
+  button.disabled = favoriteSaving.has(image.mediaId);
+  button.querySelector('path').setAttribute('d', isFavorite ? STAR_FILLED : STAR_OUTLINE);
+};
+
+// 読み込み済みの記録と、表示中のカードに反映する（書き込みを待つ間に、読み込み直しやカードの作り直しがありうる）
+const applyFavorite = (mediaId, favoritedAt) => {
+  const index = items.findIndex(image => image.mediaId === mediaId);
+  if (index < 0) {
+    return null;
+  }
+  items[index].favoritedAt = favoritedAt;
+  const button = rendered.get(index)?.querySelector('.favorite');
+  if (button) {
+    updateFavoriteButton(button, items[index]);
+  }
+  return button;
+};
+
+// 先に表示を変え、書き込みに失敗したら元に戻す
+// 「お気に入りのみ」の表示中に外しても、その場で付け直せるよう一覧からは消さない
+const toggleFavorite = async ({ mediaId, favoritedAt: before }) => {
+  if (favoriteSaving.has(mediaId)) {
+    return;
+  }
+  const after = before != null ? null : Date.now();
+  favoriteSaving.add(mediaId);
+  applyFavorite(mediaId, after);
+  let error = null;
+  try {
+    await setImageFavorite(mediaId, after);
+  } catch (e) {
+    console.error('[porphyrio] favorite error', mediaId, e);
+    error = e;
+  }
+  favoriteSaving.delete(mediaId);
+  const button = applyFavorite(mediaId, error ? before : after);
+  if (error && button) {
+    button.title = `お気に入りを変更できませんでした（${error.message}）`;
+  }
+};
+
+const createFavoriteButton = (image) => {
+  const button = el('button', { type: 'button', className: 'favorite', ariaLabel: 'お気に入り' });
+  const svg = button.appendChild(document.createElementNS(SVG_NS, 'svg'));
+  svg.setAttribute('viewBox', '0 -960 960 960');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.append(document.createElementNS(SVG_NS, 'path'));
+  updateFavoriteButton(button, image);
+  button.addEventListener('click', () => toggleFavorite(image));
+  return button;
+};
+
 const createDeleteButton = (image) => {
   const button = el('button', {
     type: 'button',
@@ -265,6 +330,7 @@ const createCard = (image) => {
       createDeleteButton(image),
     ]),
     createSelectBox(image),
+    createFavoriteButton(image),
   ]);
   setSelected(card, selected.has(image.mediaId));
   setMissing(card, missingFiles.get(image.mediaId));
@@ -341,7 +407,7 @@ const updateStatus = () => {
   }
 };
 
-const isFiltered = () => !!(filters.screenName || filters.keyword);
+const isFiltered = () => !!(filters.screenName || filters.keyword || filters.favoritesOnly);
 
 const updateCount = () => {
   const narrowed = isFiltered() || filters.savedFrom != null || filters.savedTo != null;
@@ -519,9 +585,13 @@ form.addEventListener('submit', (ev) => {
     keyword: document.getElementById('keyword').value.trim(),
     savedFrom: parseDate(document.getElementById('saved-from').value, false),
     savedTo: parseDate(document.getElementById('saved-to').value, true),
+    favoritesOnly: favoritesOnlyBox.checked,
   };
   reload();
 });
+
+// 切り替えたらすぐに、ほかの入力欄の内容と一緒に絞り込む
+favoritesOnlyBox.addEventListener('change', () => form.requestSubmit());
 
 form.addEventListener('reset', () => {
   filters = {};

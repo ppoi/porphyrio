@@ -30,7 +30,8 @@
 - ポップアップの **保存履歴** ボタンで履歴ページ（`history.html`）を開きます
   - 保存日の新しい順にサムネイル・投稿者・投稿日時・保存日時・本文を表示し、ポストとオリジナル画像へのリンクを付けます
   - サムネイルは保存時に作った縮小版（220×160px の WebP）を表示します。元ポストが削除されてもサムネイルが残ります
-  - 投稿者・本文（表示名を含む）・保存日で絞り込めます
+  - 投稿者・本文（表示名を含む）・保存日・お気に入りで絞り込めます
+  - 画像ごとにお気に入りを付け外しできます
   - 1 件ずつ、または選択した複数件の記録を削除できます。保存済みのファイルは削除しません
   - 全履歴を縮小版も含めて 1 つのファイルにバックアップし、そのファイルから復元できます（下記「`scripts/backup.js`」）
 - 規模は年間約 10 万件を前提としています（下記「保存履歴の規模」）
@@ -367,7 +368,7 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
 
 | ストア | キー | 項目 | インデックス |
 |------|------|------|------|
-| `images` | `mediaId` | `postId`, `index`, `ext`, `filename`（実際の保存パス）, `downloadId`（`chrome.downloads` の ID。0.2.4 より前の記録と、補助アプリで保存・移動した記録にはない）, `savedAt` | `postId`, `savedAtMediaId`（`[savedAt, mediaId]`） |
+| `images` | `mediaId` | `postId`, `index`, `ext`, `filename`（実際の保存パス）, `downloadId`（`chrome.downloads` の ID。0.2.4 より前の記録と、補助アプリで保存・移動した記録にはない）, `savedAt`, `favoritedAt`（お気に入りにした日時。お気に入りでない記録にはない） | `postId`, `savedAtMediaId`（`[savedAt, mediaId]`） |
 | `posts` | `postId` | `url`, `screenName`, `displayName`, `postedAt`, `text`, `capturedAt` | `screenName`, `postedAt` |
 | `thumbs` | `mediaId` | `blob`（縮小版の WebP）, `createdAt` | なし |
 
@@ -378,6 +379,7 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
 - `getImage(mediaId)` / `getPost(postId)`
 - `putSavedImage(image, post)`: 画像とポストを 1 トランザクションで記録
 - `setImageDownloadId(mediaId, downloadId)`: 記録に `downloadId` を書き足す（`downloadId` のない既存の記録を履歴ページで引き直したとき）
+- `setImageFavorite(mediaId, favoritedAt)`: `favoritedAt` だけを書き換える。`null` なら項目ごと消す。記録がなければ作り直さず、例外を投げる
 - `updateImageFiles(updates)`: ファイルを移動した記録の `filename` を書き換え、移動前のファイルを指す `downloadId` を取り除く。削除された記録・パスが変わった記録には触れない
 - `getThumb(mediaId)` / `putThumb(mediaId, blob)`: 縮小版の読み書き。`putThumb()` は、`images` に記録があるときだけ書き込む（縮小版の作成中に記録が削除されたとき、縮小版だけが残らないようにするため）
 - `deleteImages(mediaIds)`: `images` の記録と対応する `thumbs` を削除し、画像の記録がすべてなくなったポストの `posts` も削除する。1 トランザクションで行い、途中で失敗したら何も削除しない
@@ -385,7 +387,9 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
 - `listImages({ limit, after, savedFrom, savedTo })`: 保存日の新しい順に `limit` 件。`after` に前ページ最後の `{ savedAt, mediaId }` を渡すと続き（`savedAtMediaId` インデックスのカーソル）
 - `countRecords(storeName)` / `listRecords(storeName, { limit, afterKey })`: ストアの全件数と、キーの順に一定件数ずつの読み出し（バックアップ用）
 - `addRecords(storeName, records)`: まだない記録だけを 1 トランザクションで追加し、`{ added, skipped }` を返す（復元用）。`add()` の `ConstraintError` をスキップとして扱うので、復元中に保存された記録も上書きしない
-- `searchImages({ screenName, keyword, savedFrom, savedTo })`: 投稿者（`screenName` インデックス、一致しなければ大文字小文字を無視して全件）・本文／表示名キーワード（`posts` の全件走査）で絞り込み、該当分をすべて返す
+- `searchImages({ screenName, keyword, savedFrom, savedTo, favoritesOnly })`: 投稿者（`screenName` インデックス、一致しなければ大文字小文字を無視して全件）・本文／表示名キーワード（`posts` の全件走査）で絞り込み、該当分をすべて返す。`favoritesOnly` のときはお気に入りだけを返す
+  - 投稿者・キーワードの指定がなければ、`images` を `savedAtMediaId` の順に 1,000 件ずつ読んで探す。`posts` の記録がない画像も漏らさない
+  - `favoritedAt` のインデックスは作っていない（`DB_VERSION` を上げずに済ませるため）。遅くて困るようになったら追加する。項目のない記録はインデックスに入らないため、既存の記録の書き換えは要らない
 
 ---
 
@@ -411,7 +415,7 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
 保存履歴ページ。
 
 - 絞り込みなし: `listImages()` で 100 件ずつ、末尾付近までスクロールしたら続きを読み込む
-- 絞り込みあり（投稿者・キーワード）: `searchImages()` で該当分をまとめて読み込む
+- 絞り込みあり（投稿者・キーワード・お気に入りのみ）: `searchImages()` で該当分をまとめて読み込む
 - 保存日のみの絞り込み: `listImages()` の範囲指定でページング
 - 表示は仮想スクロール: 固定サイズ（220×360px）のカードを格子状に並べ、見えている行と前後 2 行だけを DOM に置く
 - サムネイル: `thumbs` に縮小版があればそれを表示する。なければ X の `?name=thumb` を表示し、裏で縮小版を作って記録する（同時に 3 件まで。画面外に出たカードの分は始める前に取りやめる）。縮小版も X の画像もないとき（元ポストが削除された古い記録）は枠だけ表示する
@@ -423,6 +427,11 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
   - `downloadId` がない記録（0.2.4 より前）は `chrome.downloads.search({ filename })` で引き直し、見つかったら `downloadId` を記録に書き戻す（移行処理は不要）
   - 見つからない（ダウンロード履歴が消されている）・ファイルが削除されている（`exists: false`）ときは、カードに「ファイルが見つかりません」と表示し、`chrome.downloads.showDefaultFolder()` で Downloads フォルダを開く。`exists` は Chrome が `search()` 時に確かめる値のため、古いことがある
   - ファイルを直接開く `chrome.downloads.open` は使わない（`downloads.open` 権限の追加が必要なため）。`file://` リンクは拡張機能ページから開けない
+- **お気に入り**: サムネイル右上の星（オフは枠線、オンは塗りつぶし。X の「いいね」と紛れないようハートにはしない）で付け外しする。選択とは独立している
+  - 先に表示を変えてから `setImageFavorite()` で書き込み、失敗したら表示を元に戻す（理由はボタンの `title` に出す）。書き込み中は押せない
+  - 仮想スクロールでカードを作り直しても保たれるよう、読み込み済みの記録（`items`）にも反映する
+  - 「お気に入りのみ」は切り替えるとすぐに、ほかの入力欄の内容と一緒に絞り込む
+  - お気に入りのみの表示中に外しても、押し間違えたときに戻せるよう一覧からは消さない。次に絞り込むか読み込み直したときに消え、件数も変わる
 - **記録の削除**: カードの「削除」（1 件）と、カード左上のチェックボックスで選んだ複数件の「選択した記録を削除」（選択中だけ画面下に出るバー）
   - どちらも件数を示すダイアログで確認してから `deleteImages()` で削除する。元に戻す機能はない。保存済みのファイルは消さない
   - 選択状態は `mediaId` の `Set` で持つ。仮想スクロールでカードが DOM から外れても保たれる
@@ -498,6 +507,7 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
 | 最初の 100 件 | 13ms |
 | 投稿者で絞り込み | 36ms |
 | 本文キーワード検索（全件走査） | 約 0.7 秒 |
+| お気に入りのみ（全件走査。うちお気に入り 1,000 件） | 約 1.6 秒 |
 | 履歴ページの DOM 上のカード数 | 約 36 枚（件数によらない） |
 | バックアップ（縮小版 10 万件・1 件 12KB を含む） | 約 31 秒、ファイルは約 1.6GB |
 | 復元（同上。約 40% で中止し、同じファイルで最初から再開して完了するまで） | 約 116 秒。画面が止まった最長時間は 0.1 秒 |
@@ -697,7 +707,7 @@ File System Access API を使わないのは、フルパスを得られず「フ
 
 ## バージョン情報
 
-- **現在のバージョン**: 0.3.0
+- **現在のバージョン**: 0.3.1
 - **Manifest Version**: 3
 - **対応ブラウザ**: Chrome（MV3対応）
 
