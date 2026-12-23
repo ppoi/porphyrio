@@ -24,10 +24,11 @@ Claude Project          Claude Code                          人
                          ├ ブランチ作成・コード修正
                          ├ Claude in Chrome で調査・動作検証
                          ├ DESIGN.md / README.md / バージョン更新
-                         └→ PR 作成 ─────────────────────→ 手動検証・レビュー
+                         └→ PR 作成 ─────────────────────→ デプロイして手動検証・レビュー
                                                            ├ マージ可否を判断（Rebase and Merge）
                                                            └ Issue クローズ可否を判断
                          マージ後: ブランチ削除・main 最新化 ←┘
+                         └ main をデプロイ ─────────────→ 拡張機能を再読み込み
 ```
 
 ### 1. Issue 登録（Claude Project）
@@ -56,6 +57,8 @@ Claude Code は、人から指定された Issue 番号を起点に作業しま�
 6. バージョンを上げる（下記「バージョン」）
 7. コミットし、PR を作成する
 
+デプロイ先（`C:\Porphyrio\chrome-extension`）は人が普段使う拡張機能の読み込み元なので、実装中の動作確認では使わない。`tools/deploy.ps1` を試すときは、`-Destination` で一時フォルダを指定する。
+
 ### 3. PR 作成（Claude Code）
 
 PR の本文には次を書きます（[.github/pull_request_template.md](.github/pull_request_template.md)）。
@@ -72,16 +75,27 @@ PR の本文には次を書きます（[.github/pull_request_template.md](.githu
   - 拡張機能の再読み込みを伴う、通しの動作確認
 - 未確認のことは未確認と明記する（確認したように書かない）
 
-### 4. マージとクローズ（人）
+### 4. 手動検証（人）
+
+PR のブランチをデプロイし、拡張機能を再読み込みして確認します。
+
+1. PR のブランチに切り替える（`git switch <ブランチ名>`）
+2. デプロイする。表示されたバージョンとコミットが PR のものであることを確かめる
+   ```
+   powershell -ExecutionPolicy Bypass -File tools\deploy.ps1
+   ```
+3. `chrome://extensions` で Porphyrio を再読み込みし、PR の「人による確認が必要な内容」を確認する
+
+### 5. マージとクローズ（人）
 
 - PR のマージ方法は **Rebase and Merge** とする（Squash / Merge commit は使わない）
 - マージ・Issue のクローズはどちらも人に確認してから行う。エージェントは「マージしてよいか」「Issue を閉じてよいか」を尋ね、明確な了承を得てから実行する
   - `gh pr merge <番号> --rebase`
 - `Closes #<番号>` でマージ時に Issue が自動で閉じるため、マージの確認時に「Issue #<番号> も閉じます」と併せて伝える
 
-### 5. マージ後の後片付け（Claude Code）
+### 6. マージ後の後片付け（Claude Code）
 
-マージしたら、作業ブランチを削除して `main` を最新にします。
+マージしたら、作業ブランチを削除して `main` を最新にし、`main` をデプロイし直します。
 
 1. PR がマージされたことを確認する
    ```
@@ -101,6 +115,10 @@ PR の本文には次を書きます（[.github/pull_request_template.md](.githu
    - Rebase and Merge ではコミットのハッシュが変わるため、`git branch -d` はマージ済みと判定できずに失敗する。手順 1 で `MERGED` を確認したうえで `-D` を使う
    - `gh pr merge --delete-branch` などで既に削除されている場合は、その手順は飛ばしてよい
 4. `git log --oneline -3` で、マージした変更が `main` に入っていることを確認する
+5. `main` をデプロイし直し、人に `chrome://extensions` での再読み込みを依頼する
+   ```
+   powershell -ExecutionPolicy Bypass -File tools\deploy.ps1
+   ```
 
 ## バージョン
 
@@ -136,10 +154,12 @@ PR の本文には次を書きます（[.github/pull_request_template.md](.githu
 - 例外（CRLF）: `*.bat` / `*.cmd`（cmd.exe が LF だと誤動作することがあるため）。現在、該当するファイルはない
 - CRLF が必要なファイルを新たに追加するときは、`.gitattributes`・`.editorconfig` とこの節の例外の一覧を同じ PR で更新する
 
+文字コードは UTF-8（BOM なし）とする。例外（BOM あり）: `*.ps1`（Windows PowerShell 5.1 は、BOM がないと日本語を正しく読めないため）。改行コードは LF のままでよい。`.editorconfig` でも指定している。
+
 ## リポジトリ構成
 
 ```
-src/                  拡張機能本体（chrome://extensions で「パッケージ化されていない拡張機能」として読み込む）
+src/                  拡張機能本体（デプロイ先にコピーし、chrome://extensions で「パッケージ化されていない拡張機能」として読み込む）
   manifest.json
   popup.html          ポップアップ
   history.html        保存履歴ページ
@@ -150,10 +170,13 @@ src/                  拡張機能本体（chrome://extensions で「パッケ�
     save-button.js    pbs.twimg.com の画像ページ用コンテンツスクリプト
     original-image-button.js  x.com 用コンテンツスクリプト
     popup.js / history.js
+tools/
+  deploy.ps1          src/ をデプロイ先（既定は C:\Porphyrio\chrome-extension）に反映するスクリプト
 DESIGN.md / README.md / AGENTS.md
 .gitattributes / .editorconfig  改行コードの指定（「改行コード」を参照）
 ```
 
-- ビルド工程・パッケージマネージャーはありません。`src/` をそのまま読み込みます
+- ビルド工程・パッケージマネージャーはありません。`src/` の内容をそのままデプロイ先にコピーして読み込みます
+- `src/manifest.json` の `key` は変更・削除しない。拡張機能の ID が変わり、保存履歴を開けなくなる（[DESIGN.md](DESIGN.md) の「拡張機能の ID」）
 - ログは `[porphyrio]` プレフィックスを付けて出力する
 - ドキュメント・コミットメッセージ・Issue・PR は日本語で書く
