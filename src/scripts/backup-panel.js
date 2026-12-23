@@ -12,6 +12,7 @@ const cancelButton = document.getElementById('backup-cancel');
 const closeButton = document.getElementById('backup-close');
 
 let controller = null; // 実行中の処理の AbortController
+let locked = false; // 保存先の変更・ファイルの移動の実行中
 let notifyRunning = () => {};
 
 const num = (n) => n.toLocaleString();
@@ -31,8 +32,8 @@ const showProgress = (message, value, max) => {
 };
 
 const setRunning = (running) => {
-  exportButton.disabled = running;
-  importButton.disabled = running;
+  exportButton.disabled = running || locked;
+  importButton.disabled = running || locked;
   progressEl.hidden = !running;
   cancelButton.hidden = !running;
   cancelButton.disabled = false;
@@ -155,6 +156,13 @@ const startImport = (file, onRestored) => run(async (signal) => {
     showMessage(`復元できませんでした: ${e.message}`, true);
   }
 });
+
+// 保存先の変更・ファイルの移動の実行中は、バックアップ・復元を始められないようにする
+export const setBackupLocked = (value) => {
+  locked = value;
+  exportButton.disabled = value;
+  importButton.disabled = value;
+};
 
 // onRestored: 記録が追加されたときに呼ぶ（一覧の読み込み直し）
 // onRunningChange: バックアップ・復元の開始時に true、終了時に false を渡して呼ぶ

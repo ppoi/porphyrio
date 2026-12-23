@@ -167,16 +167,26 @@ src/                  拡張機能本体（デプロイ先にコピーし、chro
     worker.js         Service Worker（ES モジュール）
     db.js             保存履歴（IndexedDB）
     thumbnail.js      サムネイル生成
+    native.js         補助アプリとのやり取り
+    relocate.js       既存ファイルの保存先への移動
+    save-location-panel.js / backup-panel.js / backup.js  履歴ページの「保存先」とバックアップ・復元
+    base64.js         Base64 への変換
     save-button.js    pbs.twimg.com の画像ページ用コンテンツスクリプト
     original-image-button.js  x.com 用コンテンツスクリプト
     popup.js / history.js
+native-host/          補助アプリ（Chrome の Native Messaging ホスト。C#）
+  PorphyrioHost.cs / app.manifest
 tools/
   deploy.ps1          src/ をデプロイ先（既定は C:\Porphyrio\chrome-extension）に反映するスクリプト
+  install-native-host.ps1  補助アプリをビルドして Chrome に登録するスクリプト（-Uninstall で取り除く）
 DESIGN.md / README.md / AGENTS.md
 .gitattributes / .editorconfig  改行コードの指定（「改行コード」を参照）
 ```
 
-- ビルド工程・パッケージマネージャーはありません。`src/` の内容をそのままデプロイ先にコピーして読み込みます
+- 拡張機能にビルド工程・パッケージマネージャーはありません。`src/` の内容をそのままデプロイ先にコピーして読み込みます
+- 補助アプリは、`tools/install-native-host.ps1` が Windows 標準の `csc.exe` でビルドします。C# 5 までの構文だけを使ってください
+  - やり取りの形式を互換性のない形に変えたら、`PorphyrioHost.cs` の `Protocol` と `src/scripts/native.js` の `PROTOCOL` をそろえて上げる
+  - 補助アプリを変更した PR では、「人による確認が必要な内容」に `tools/install-native-host.ps1` の再実行を入れる
 - `src/manifest.json` の `key` は変更・削除しない。拡張機能の ID が変わり、保存履歴を開けなくなる（[DESIGN.md](DESIGN.md) の「拡張機能の ID」）
 - ログは `[porphyrio]` プレフィックスを付けて出力する
 - ドキュメント・コミットメッセージ・Issue・PR は日本語で書く

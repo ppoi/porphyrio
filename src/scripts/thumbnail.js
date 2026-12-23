@@ -5,7 +5,6 @@ import { getThumb, putThumb } from './db.js';
 // 縮小版は履歴ページのカードの画像枠（220×160px）に合わせて中央を切り抜いた WebP にし、IndexedDB の thumbs に入れる
 //   - 保存時: Service Worker が X の画像から作る
 //   - 縮小版がない記録（この機能より前の記録・保存時に作れなかった記録）: 履歴ページで表示したときに作る
-// 将来、保存先フォルダを読めるようになったら（#17）、loadThumbnail() だけを保存ファイルから読む方式に差し替える
 
 export const THUMB_WIDTH = 220;
 export const THUMB_HEIGHT = 160;

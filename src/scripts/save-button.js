@@ -50,6 +50,24 @@ const style = `.porphyrio-button {
 .porphyrio-close {
   right: 16px;
 }
+.porphyrio-message {
+  position: fixed;
+  top: 56px;
+  left: 16px;
+  z-index: 2147483647;
+  box-sizing: border-box;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 12px 16px;
+  border-radius: 8px;
+  color: #FFFFFF;
+  background-color: rgba(140, 29, 24, 0.95);
+  font: 14px/1.6 Roboto, "Noto Sans JP", sans-serif;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.porphyrio-message[hidden] {
+  display: none;
+}
 `;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -62,6 +80,7 @@ let state = 'loading';
 
 let saveButton = null;
 let saveIconPath = null;
+let messageElement = null;
 
 const createIconButton = (className, label, iconPath) => {
   const button = document.createElement('button');
@@ -91,6 +110,14 @@ const setState = (next) => {
   saveButton.title = label;
 };
 
+// 保存できなかった理由と対処を表示する。message がなければ消す
+const showMessage = (message) => {
+  if (messageElement) {
+    messageElement.textContent = message ? `保存できませんでした。${message}` : '';
+    messageElement.hidden = !message;
+  }
+};
+
 const closeTab = () => {
   chrome.runtime.sendMessage({ action: 'closeTab' });
 };
@@ -109,6 +136,7 @@ const saveImage = async () => {
     return;
   }
   setState('saving');
+  showMessage(null);
 
   const img = document.querySelector('img');
   const imageUrl = img.getAttribute('src');
@@ -124,6 +152,7 @@ const saveImage = async () => {
       setState('unavailable');
     } else {
       setState('unsaved');
+      showMessage(result && result.message);
     }
   }
 };
@@ -137,6 +166,7 @@ chrome.runtime.onMessage.addListener((message) => {
     setState('saved');
   } else if (message.action === 'imageSaveFailed') {
     setState('unsaved');
+    showMessage(message.message);
   }
 });
 
@@ -160,7 +190,12 @@ const addButtons = () => {
     closeTab();
   });
 
-  document.body.append(saveButton, close.button);
+  messageElement = document.createElement('div');
+  messageElement.className = 'porphyrio-message';
+  messageElement.setAttribute('role', 'alert');
+  messageElement.hidden = true;
+
+  document.body.append(saveButton, close.button, messageElement);
   console.log('[porphyrio] buttons added');
 
   // ダブルクリック保存は画像上に限る（ボタンの連打で多重に発火しないように）
