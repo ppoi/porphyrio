@@ -92,11 +92,19 @@ if (Test-Path -LiteralPath $target) {
 New-Item -ItemType Directory -Path $target -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $source 'manifest.json') -Destination $target -Force
 
-# /MIR: src/ にないファイルを削除する  /IS /IT: 日時とサイズが同じファイルも上書きする
-$log = robocopy $source $target /MIR /IS /IT /R:2 /W:1 /NP /NJH /NJS
+# /MIR: src/ にないファイルを削除する
+$log = robocopy $source $target /MIR /R:2 /W:1 /NP /NJH /NJS
 if ($LASTEXITCODE -ge 8) {
     $log | Write-Host
     Stop-Deploy "ファイルを反映できませんでした（robocopy の終了コード: $LASTEXITCODE）。一部だけ反映されている可能性があります"
+}
+
+# robocopy は日時とサイズが同じファイルを飛ばすので、内容が違うものをコピーし直す
+foreach ($file in Get-ChildItem -LiteralPath $source -Recurse -File -Force) {
+    $copy = $target + $file.FullName.Substring($source.Length)
+    if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $copy).Hash) {
+        Copy-Item -LiteralPath $file.FullName -Destination $copy -Force
+    }
 }
 
 Write-Host "[porphyrio] デプロイしました: $target" -ForegroundColor Green
