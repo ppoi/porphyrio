@@ -46,7 +46,7 @@
       #count {
         color: var(--text-secondary);
       }
-      form {
+      #filters {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -79,22 +79,42 @@
         display: flex;
         gap: 8px;
       }
+      #location-panel,
       #backup-panel {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 16px;
         width: 100%;
       }
+      #location-panel[hidden],
       #backup-panel[hidden] {
         display: none;
       }
+      #location-message.error,
       #backup-message.error {
         color: #d93025;
       }
+      #location-panel {
+        gap: 8px 16px;
+      }
+      #location-path {
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      /* 理由と対処は長くなるため、1 行使って表示する */
+      #location-message {
+        width: 100%;
+      }
+      #location-message:empty {
+        display: none;
+      }
+      #location-progress,
       #backup-progress {
         flex: 1;
         min-width: 120px;
       }
+      #location-close,
       #backup-cancel,
       #backup-close {
         flex-shrink: 0;
@@ -251,7 +271,7 @@
       button.danger:hover {
         background: #b3261e;
       }
-      #delete-dialog {
+      dialog {
         width: 420px;
         max-width: calc(100vw - 32px);
         padding: 20px 24px;
@@ -259,17 +279,28 @@
         border-radius: 12px;
         box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
       }
-      #delete-dialog::backdrop {
+      dialog::backdrop {
         background: rgba(0, 0, 0, 0.4);
       }
-      #delete-dialog h2 {
+      dialog h2 {
         margin: 0 0 12px;
         font-size: 16px;
       }
-      #delete-dialog p {
+      dialog p {
         margin: 0 0 12px;
       }
-      #delete-dialog .buttons {
+      #location-dialog-path {
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      #location-dialog-move-label {
+        display: block;
+        margin: 0 0 12px;
+      }
+      #location-dialog-move-label[hidden] {
+        display: none;
+      }
+      dialog .buttons {
         display: flex;
         justify-content: flex-end;
         gap: 8px;
@@ -297,9 +328,20 @@
         <button type="reset">クリア</button>
       </form>
       <div class="backup-buttons">
+        <button type="button" id="location-open" title="画像の保存先を確認・変更する">保存先</button>
         <button type="button" id="backup-export" title="保存履歴をファイルに書き出す">バックアップ</button>
         <button type="button" id="backup-import" title="バックアップファイルから保存履歴を復元する">復元</button>
         <input type="file" id="backup-file" accept=".jsonl" hidden>
+      </div>
+      <div id="location-panel" hidden>
+        <span>画像の保存先: <span id="location-path"></span></span>
+        <button type="button" id="location-pick">フォルダを選ぶ</button>
+        <button type="button" id="location-move" hidden></button>
+        <button type="button" id="location-reset" hidden>Downloads に戻す</button>
+        <button type="button" id="location-close">閉じる</button>
+        <span id="location-message" role="status"></span>
+        <progress id="location-progress" hidden></progress>
+        <button type="button" id="location-cancel" hidden>中止</button>
       </div>
       <div id="backup-panel" hidden>
         <span id="backup-message" role="status"></span>
@@ -323,6 +365,17 @@
         <button type="button" id="delete-cancel" autofocus>キャンセル</button>
         <button type="button" id="delete-confirm" class="danger">削除</button>
       </div>
+    </dialog>
+    <dialog id="location-dialog" aria-labelledby="location-dialog-title">
+      <form method="dialog">
+        <h2 id="location-dialog-title">画像の保存先を変更しますか？</h2>
+        <p id="location-dialog-path"></p>
+        <label id="location-dialog-move-label"><input type="checkbox" id="location-dialog-move"> <span></span></label>
+        <div class="buttons">
+          <button type="submit" value="">キャンセル</button>
+          <button type="submit" value="ok">変更</button>
+        </div>
+      </form>
     </dialog>
     <script type="module" src="scripts/history.js"></script>
   </body>

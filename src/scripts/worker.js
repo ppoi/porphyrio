@@ -1,4 +1,5 @@
 import { getImage, putSavedImage } from './db.js';
+import { getSaveDir, saveWithHost } from './native.js';
 import { generateThumbnail } from './thumbnail.js';
 
 console.log('[porphyrio] worker.js loaded');
@@ -6,8 +7,12 @@ console.log('[porphyrio] worker.js loaded');
 // chrome.storage.session のキー
 //   ctx:{mediaId} … Preview ボタン（アクションバー）で開いた画像の元ポスト情報 { post, index, ext }
 //   dl:{downloadId} … 保存中のダウンロード { mediaId, image, post, tabId, windowTabCount }
-//   pending:{mediaId} … 保存中の画像（二重保存の防止）
+//   pending:{mediaId} … Downloads に保存中の画像（二重保存の防止）
 // Service Worker は止まることがあるため、メモリではなく storage.session に持つ
+
+// 補助アプリで保存中の画像の mediaId（二重保存の防止）
+// Service Worker が止まると保存も止まるため、こちらはメモリに持つ（storage に残すと「保存中」のままになる）
+const savingWithHost = new Set();
 
 // pbs.twimg.com の画像 URL から画像 ID と拡張子を取り出す
 //   https://pbs.twimg.com/media/{id}?format=jpg&name=orig
@@ -15,6 +20,9 @@ console.log('[porphyrio] worker.js loaded');
 const parseMediaUrl = (urlString) => {
   try {
     const url = new URL(urlString);
+    if (url.hostname !== 'pbs.twimg.com') {
+      return null;
+    }
     const m = url.pathname.match(/^\/media\/([^/.]+)(?:\.(\w+))?$/);
     if (!m) {
       return null;
@@ -28,6 +36,10 @@ const parseMediaUrl = (urlString) => {
 // screen name は英数字と _ のみだが、念のためフォルダ名に使えない文字を置き換える
 const sanitize = (name) => String(name).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+|[. ]+$/g, '_') || '_';
 
+// Windows でフォルダ名に使えない名前（com1 など）は、先頭に _ を付ける
+// chrome.downloads で保存するときは Chrome が置き換えるため、補助アプリで保存するときだけ使う
+const avoidReserved = (name) => (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name) ? `_${name}` : name);
+
 const getSession = async (key) => (await chrome.storage.session.get(key))[key];
 
 const getImageStatus = async (mediaId) => {
@@ -36,7 +48,7 @@ const getImageStatus = async (mediaId) => {
     getSession(`ctx:${mediaId}`),
     getSession(`pending:${mediaId}`),
   ]);
-  return { saved: !!saved, saving: !!pending, hasContext: !!ctx };
+  return { saved: !!saved, saving: !!pending || savingWithHost.has(mediaId), hasContext: !!ctx };
 };
 
 // 元ポスト情報を一時保存し、ポストの全画像を新規タブで開く
@@ -68,6 +80,76 @@ const openOriginalImages = async ({ images, post }, sender) => {
   }
 };
 
+const notifyFailed = (tabId, mediaId, message) => {
+  if (tabId != null) {
+    chrome.tabs.sendMessage(tabId, { action: 'imageSaveFailed', mediaId, message }).catch(() => {});
+  }
+};
+
+// 保存したファイルを履歴に記録し、タブに知らせて閉じる。entry は { image, post, tabId, windowTabCount }
+const finishSave = async (entry, file) => {
+  const { mediaId } = entry.image;
+  const now = Date.now();
+  await putSavedImage(
+    { ...entry.image, ...file, savedAt: now },
+    { ...entry.post, capturedAt: entry.post.capturedAt || now },
+  );
+  await chrome.storage.session.remove(`ctx:${mediaId}`);
+  console.log('[porphyrio] saved', mediaId, file.filename);
+
+  if (entry.tabId != null) {
+    chrome.tabs.sendMessage(entry.tabId, { action: 'imageSaved', mediaId }).catch(() => {});
+    // 保存したらタブを自動で閉じる（送信元ウィンドウに他のタブがある場合のみ。保存済み表示が見えるよう少し待つ）
+    if (entry.windowTabCount > 1) {
+      setTimeout(() => {
+        chrome.tabs.remove(entry.tabId).catch(() => {});
+      }, 1000);
+    }
+  }
+
+  // 履歴ページ用の縮小版を作る。失敗しても、履歴ページで表示したときに作り直す
+  try {
+    await generateThumbnail(entry.image);
+  } catch (e) {
+    console.log('[porphyrio] thumbnail error', mediaId, e);
+  }
+};
+
+const fetchImage = async (url) => {
+  let res;
+  try {
+    res = await fetch(url);
+  } catch (e) {
+    throw new Error(`画像を取得できませんでした（${e.message}）`);
+  }
+  const blob = res.ok ? await res.blob() : null;
+  if (!blob || blob.size === 0 || !blob.type.startsWith('image/')) {
+    throw new Error(`画像を取得できませんでした（HTTP ${res.status}）`);
+  }
+  return blob;
+};
+
+// 設定した保存先に、補助アプリで保存する
+// 失敗しても Downloads には保存しない（ファイルが散らばるため）。タブを残し、理由を知らせる
+const saveToFolder = async (saveDir, path, imageUrl, entry) => {
+  const { mediaId } = entry.image;
+  if (savingWithHost.has(mediaId)) {
+    return { ok: false, reason: 'saving' };
+  }
+  savingWithHost.add(mediaId);
+  try {
+    const filename = await saveWithHost(saveDir, path, () => fetchImage(imageUrl));
+    await finishSave(entry, { filename });
+    return { ok: true };
+  } catch (e) {
+    console.error('[porphyrio] save error', mediaId, e);
+    notifyFailed(entry.tabId, mediaId, e.message);
+    return { ok: false, reason: 'save-error', message: e.message };
+  } finally {
+    savingWithHost.delete(mediaId);
+  }
+};
+
 const saveImage = async (message, sender) => {
   const parsed = parseMediaUrl(message.imageUrl);
   if (!parsed) {
@@ -86,14 +168,28 @@ const saveImage = async (message, sender) => {
   if (!ctx) {
     return { ok: false, reason: 'no-context' };
   }
-  await chrome.storage.session.set({ [`pending:${mediaId}`]: Date.now() });
 
   const { post, index } = ctx;
   const ext = ctx.ext || parsed.ext;
-  const filename = `porphyrio/${sanitize(post.screenName)}/${post.postId}_${index}.${ext}`;
+  const folder = sanitize(post.screenName);
+  const name = `${post.postId}_${index}.${ext}`;
   // 送信元タブのウィンドウにあるタブ数（自動クローズの判定に使う）
   const windowTabs = sender.tab ? await chrome.tabs.query({ windowId: sender.tab.windowId }) : [];
 
+  const entry = {
+    image: { mediaId, postId: post.postId, index, ext },
+    post,
+    tabId: sender.tab ? sender.tab.id : null,
+    windowTabCount: windowTabs.length,
+  };
+
+  const saveDir = await getSaveDir();
+  if (saveDir) {
+    return saveToFolder(saveDir, `${avoidReserved(folder)}/${name}`, message.imageUrl, entry);
+  }
+
+  await chrome.storage.session.set({ [`pending:${mediaId}`]: Date.now() });
+  const filename = `porphyrio/${folder}/${name}`;
   let downloadId;
   try {
     downloadId = await chrome.downloads.download({
@@ -109,15 +205,7 @@ const saveImage = async (message, sender) => {
   }
   console.log('[porphyrio] downloadId', downloadId, filename);
 
-  await chrome.storage.session.set({
-    [`dl:${downloadId}`]: {
-      mediaId,
-      image: { mediaId, postId: post.postId, index, ext },
-      post,
-      tabId: sender.tab ? sender.tab.id : null,
-      windowTabCount: windowTabs.length,
-    },
-  });
+  await chrome.storage.session.set({ [`dl:${downloadId}`]: { mediaId, ...entry } });
   return { ok: true };
 };
 
@@ -135,37 +223,12 @@ chrome.downloads.onChanged.addListener(async (delta) => {
 
   if (delta.state.current === 'interrupted') {
     console.log('[porphyrio] download interrupted', delta.id);
-    if (entry.tabId != null) {
-      chrome.tabs.sendMessage(entry.tabId, { action: 'imageSaveFailed', mediaId: entry.mediaId }).catch(() => {});
-    }
+    notifyFailed(entry.tabId, entry.mediaId);
     return;
   }
 
   const [item] = await chrome.downloads.search({ id: delta.id });
-  const now = Date.now();
-  await putSavedImage(
-    { ...entry.image, filename: item ? item.filename : null, downloadId: delta.id, savedAt: now },
-    { ...entry.post, capturedAt: entry.post.capturedAt || now },
-  );
-  await chrome.storage.session.remove(`ctx:${entry.mediaId}`);
-  console.log('[porphyrio] saved', entry.mediaId, item && item.filename);
-
-  if (entry.tabId != null) {
-    chrome.tabs.sendMessage(entry.tabId, { action: 'imageSaved', mediaId: entry.mediaId }).catch(() => {});
-    // 保存したらタブを自動で閉じる（送信元ウィンドウに他のタブがある場合のみ。保存済み表示が見えるよう少し待つ）
-    if (entry.windowTabCount > 1) {
-      setTimeout(() => {
-        chrome.tabs.remove(entry.tabId).catch(() => {});
-      }, 1000);
-    }
-  }
-
-  // 履歴ページ用の縮小版を作る。失敗しても、履歴ページで表示したときに作り直す
-  try {
-    await generateThumbnail(entry.image);
-  } catch (e) {
-    console.log('[porphyrio] thumbnail error', entry.mediaId, e);
-  }
+  await finishSave(entry, { filename: item ? item.filename : null, downloadId: delta.id });
 });
 
 const handlers = {

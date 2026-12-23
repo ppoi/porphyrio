@@ -1,3 +1,4 @@
+import { blobToBase64 } from './base64.js';
 import { addRecords, countRecords, listRecords } from './db.js';
 
 // 保存履歴のバックアップ（書き出し）と復元
@@ -20,13 +21,6 @@ const BATCH_SIZES = { images: 1000, posts: 1000, thumbs: 200 };
 
 // 利用者にそのまま見せられる理由を持つエラー
 export class BackupFormatError extends Error {}
-
-const blobToBase64 = (blob) => new Promise((resolve, reject) => {
-  const reader = new FileReader();
-  reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(',') + 1));
-  reader.onerror = () => reject(reader.error);
-  reader.readAsDataURL(blob);
-});
 
 const base64ToBlob = (base64, type) => {
   const binary = atob(base64);

@@ -1,5 +1,7 @@
-import { initBackupPanel } from './backup-panel.js';
+import { initBackupPanel, setBackupLocked } from './backup-panel.js';
 import { countImages, deleteImages, listImages, searchImages, setImageDownloadId } from './db.js';
+import { getSaveDir, isHostUnavailable, showWithHost } from './native.js';
+import { initSaveLocationPanel, setLocationLocked } from './save-location-panel.js';
 import { generateThumbnail, loadThumbnail, mediaUrl } from './thumbnail.js';
 
 // 保存履歴ページ
@@ -38,7 +40,7 @@ let generation = 0; // 絞り込みを変えたときに、古い読み込み結
 const rendered = new Map(); // index → card 要素
 let total = 0; // 絞り込みに該当する件数（まだ読み込んでいない分を含む）
 const selected = new Set(); // 選択中の mediaId（仮想スクロールでカードが外れても保つため、DOM ではなくここに持つ）
-let deleteLocked = false; // バックアップ・復元の実行中は削除できない
+let deleteLocked = false; // バックアップ・復元・ファイルの移動の実行中は削除できない
 let deleteTargets = []; // 確認中・削除中の mediaId
 let deleting = false;
 
@@ -103,8 +105,10 @@ const showThumbnail = async (img, image, signal) => {
 // 保存パスからディレクトリ部分を除いたファイル名（Windows の \ と / の両方を区切りとみなす）
 const baseName = (path) => (path ? path.split(/[\\/]/).pop() : '');
 
-// 保存したファイルが見つからなかった記録（仮想スクロールでカードを作り直しても表示を保つため）
-const missingFiles = new Set();
+// ファイルを開けなかった記録と、その理由（mediaId → 文言。仮想スクロールでカードを作り直しても表示を保つため）
+const missingFiles = new Map();
+const FILE_MISSING = 'ファイルが見つかりません';
+const HOST_REQUIRED = '補助アプリを使えないため開けません';
 
 // 記録に対応する Chrome のダウンロード履歴を探す
 //   downloadId があればそれで引く（ID が再利用されていることを考えて、パスが一致するかも確かめる）
@@ -123,15 +127,33 @@ const findDownload = async (image) => {
   return found.find(i => i.state === 'complete' && i.exists) || found[0] || null;
 };
 
-// 保存したファイルを選択した状態で、保存先フォルダを開く。開けたら true
-// ファイルが見つからないときは Downloads フォルダを開き、false を返す
-// #17（File System Access API）で Downloads 以外に保存するようになったら、この関数の中身を差し替える
+// 保存したファイルを選択した状態で、保存先フォルダを開く。開けたら null、開けなければ理由の文言を返す
+// 補助アプリがあれば記録したパスで開く。なければ Chrome のダウンロード履歴から開く
 const showSavedFile = async (image) => {
+  const saveDir = await getSaveDir();
+  let hostUnavailable = false;
+  if (image.filename) {
+    try {
+      if (await showWithHost(image.filename)) {
+        return null;
+      }
+      if (saveDir) {
+        return FILE_MISSING;
+      }
+    } catch (e) {
+      console.log('[porphyrio] show with native host error', image.mediaId, e);
+      hostUnavailable = isHostUnavailable(e);
+    }
+  }
+
   const item = await findDownload(image);
+  if (!item && hostUnavailable && saveDir) {
+    return HOST_REQUIRED; // 補助アプリで保存したファイルは、Chrome のダウンロード履歴にない
+  }
   if (!item || item.state !== 'complete' || !item.exists) {
     console.log('[porphyrio] saved file not found', image.mediaId, image.filename, item);
     chrome.downloads.showDefaultFolder();
-    return false;
+    return FILE_MISSING;
   }
   if (image.downloadId !== item.id) {
     image.downloadId = item.id;
@@ -139,31 +161,32 @@ const showSavedFile = async (image) => {
     console.log('[porphyrio] downloadId recorded', image.mediaId, item.id);
   }
   chrome.downloads.show(item.id);
-  return true;
+  return null;
 };
 
-const setMissing = (card, missing) => {
-  card.classList.toggle('missing', missing);
+const setMissing = (card, note) => {
+  card.classList.toggle('missing', !!note);
+  card.querySelector('.missing-note').textContent = note || '';
 };
 
 const createFolderLink = (image) => {
   const link = el('a', { href: '#', textContent: 'フォルダ', title: '保存先フォルダを開く' });
   link.addEventListener('click', async (ev) => {
     ev.preventDefault();
-    let found = false;
+    let note = FILE_MISSING;
     try {
-      found = await showSavedFile(image);
+      note = await showSavedFile(image);
     } catch (e) {
       console.log('[porphyrio] show saved file error', image.mediaId, e);
     }
-    if (found) {
-      missingFiles.delete(image.mediaId);
+    if (note) {
+      missingFiles.set(image.mediaId, note);
     } else {
-      missingFiles.add(image.mediaId);
+      missingFiles.delete(image.mediaId);
     }
     const card = link.closest('.card');
     if (card) {
-      setMissing(card, !found);
+      setMissing(card, note);
     }
   });
   return link;
@@ -232,7 +255,7 @@ const createCard = (image) => {
       el('div', { className: 'dates', textContent: `投稿 ${formatDate(post.postedAt)}` }),
       el('div', { className: 'dates', textContent: `保存 ${formatDate(image.savedAt)}` }),
       image.filename ? el('div', { className: 'filename', textContent: baseName(image.filename) }) : '',
-      el('div', { className: 'missing-note', textContent: 'ファイルが見つかりません' }),
+      el('div', { className: 'missing-note' }),
       el('div', { className: 'text', textContent: post.text || '' }),
     ]),
     el('div', { className: 'links' }, [
@@ -244,7 +267,7 @@ const createCard = (image) => {
     createSelectBox(image),
   ]);
   setSelected(card, selected.has(image.mediaId));
-  setMissing(card, missingFiles.has(image.mediaId));
+  setMissing(card, missingFiles.get(image.mediaId));
   card.thumbController = controller;
   return card;
 };
@@ -509,5 +532,22 @@ form.addEventListener('reset', () => {
 window.addEventListener('scroll', scheduleRender, { passive: true });
 window.addEventListener('resize', scheduleRender);
 
-initBackupPanel({ onRestored: reload, onRunningChange: setDeleteLocked });
+// バックアップ・復元と、保存先の変更・ファイルの移動は、同時に実行できない
+initBackupPanel({
+  onRestored: reload,
+  onRunningChange: (running) => {
+    setDeleteLocked(running);
+    setLocationLocked(running);
+  },
+});
+initSaveLocationPanel({
+  onMoved: () => {
+    missingFiles.clear();
+    reload();
+  },
+  onRunningChange: (running) => {
+    setDeleteLocked(running);
+    setBackupLocked(running);
+  },
+});
 reload();

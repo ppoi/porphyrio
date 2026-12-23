@@ -18,6 +18,7 @@
 ### 画像ダウンロード
 - `https://pbs.twimg.com/media/*` のページにアクセスすると、画面左上に保存ボタン、右上に閉じるボタンが常に表示されます
 - **保存ボタン**（Material Symbols `library_add`）: 表示されている画像を `Downloads/porphyrio/{投稿者}/{ポストID}_{n}.{拡張子}` に保存します（保存ダイアログは表示しません）
+  - 保存先を設定している場合は、補助アプリを使って `{保存先}/{投稿者}/{ポストID}_{n}.{拡張子}` に保存します
   - 保存が完了するとアイコンが `library_add_check` に変わり、タブを自動で閉じます（ウィンドウに他のタブがない場合は閉じません）
   - 保存済みの画像は `library_add_check` で表示し、押すと保存せずにタブを閉じます
   - 元ポストが分からない画像（Preview ボタンを経由せずに画像 URL を開いた場合など）では表示しません
@@ -51,8 +52,9 @@
 
 **権限**:
 - `downloads`: 画像ダウンロード機能に必要
+- `nativeMessaging`: Downloads 以外のフォルダへの保存・ファイルの移動・エクスプローラーでの表示を、補助アプリに任せるため（下記「補助アプリ」）。Chrome が警告を表示する権限のため、追加時に承認が必要になることがある
 - `tabs`: タブ操作（作成・アクティブ化・削除）に必要
-- `storage`: 保存前の元ポスト情報・保存中のダウンロードを `chrome.storage.session` に一時保存するために必要
+- `storage`: 保存前の元ポスト情報・保存中のダウンロードを `chrome.storage.session` に一時保存するため、画像の保存先を `chrome.storage.local` に記録するために必要
 - `unlimitedStorage`: 保存履歴（IndexedDB）がブラウザの容量逼迫時に削除されないようにするため
 
 **ホスト権限**:
@@ -96,7 +98,7 @@
 |------|------|------|
 | `loading` | `library_add`（押せない） | 問い合わせ中 |
 | `unsaved` | `library_add` | 未保存で、元ポスト情報がある |
-| `saving` | `library_add`（押せない） | 保存中（ワーカーから `imageSaved` / `imageSaveFailed` を受けて変わる） |
+| `saving` | `library_add`（押せない） | 保存中（ワーカーから `imageSaved` / `imageSaveFailed` を受けて変わる）。補助アプリで保存できなかったときは、`message`（理由と対処）を保存ボタンの下に表示し、`unsaved` に戻す |
 | `saved` | `library_add_check` | 保存履歴にある |
 | `unavailable` | 非表示 | 未保存で、元ポスト情報がない。ダブルクリック保存も無効 |
 
@@ -254,13 +256,15 @@ chrome.runtime.sendMessage() で全画像を 1 つのメッセージで送信
 |------|------|------|
 | `openOriginalImages` | original-image-button.js | `{ images: [{ url, index }], post }`。全画像の元ポスト情報を `ctx:{mediaId}` に一時保存し、新規タブで逆順に開いて 1枚目をアクティブにする |
 | `getImageStatus` | save-button.js | `{ mediaId }` → `{ saved, saving, hasContext }` |
-| `saveImage` | save-button.js | `{ imageUrl }` → `{ ok, reason }` |
+| `saveImage` | save-button.js | `{ imageUrl }` → `{ ok, reason, message }`（`message` は利用者に見せる理由と対処。補助アプリで保存できなかったときだけ） |
 | `closeTab` | save-button.js | 送信元タブを閉じる |
 
 **`chrome.storage.session` のキー**（Service Worker は止まることがあるため、メモリではなくここに持つ）:
 - `ctx:{mediaId}`: Preview ボタン（アクションバー）で開いた画像の元ポスト情報 `{ post, index, ext }`。保存完了時に削除
 - `pending:{mediaId}`: 保存中の画像（二重保存の防止）
 - `dl:{downloadId}`: 保存中のダウンロードと記録する内容、送信元タブ
+
+補助アプリで保存中の画像は、メモリの `savingWithHost`（`Set`）に持つ。Service Worker が止まると保存も止まるため、`storage` に残すと「保存中」のまま戻らなくなる
 
 **処理タイプ1: 画像の保存** (`saveImage`)
 
@@ -269,6 +273,7 @@ chrome.runtime.sendMessage() で全画像を 1 つのメッセージで送信
   ↓
 保存済み（IndexedDB）または保存中（pending）？ → YES: 保存しない（reason: saved / saving）
 元ポスト情報（ctx）がない？                    → YES: 保存しない（reason: no-context）
+保存先（storage.local の saveDir）を設定している？ → YES: 補助アプリで保存する（下記）
   ↓
 chrome.downloads.download({
   url, filename: 'porphyrio/{screenName}/{postId}_{index}.{ext}',
@@ -281,6 +286,14 @@ chrome.downloads.onChanged
   │            → 送信元ウィンドウに他のタブあり → 1 秒後に送信元タブを削除
   └─ interrupted: 記録しない → タブに imageSaveFailed を通知
 ```
+
+**保存先を設定している場合** (`saveToFolder()`):
+1. 補助アプリに接続し、保存先を使えることを確かめる（使えないときに画像を取得しないため、取得より先に行う）
+2. `pbs.twimg.com` から画像を取得し、8MiB ずつ補助アプリに渡して保存する
+3. 返された絶対パスを `images.filename` に記録する（`downloadId` は付けない）。以降は Downloads に保存したときと同じ（`finishSave()`）
+
+- どこかで失敗したら記録せず、`imageSaveFailed` に `message` を付けてタブに知らせる。タブは閉じない。**Downloads への自動切り替えはしない**（ファイルが散らばるため）
+- 投稿者名が Windows の予約名（`com1` など）のときは、フォルダ名の先頭に `_` を付ける
 
 **処理タイプ2: オリジナル画像表示** (`openOriginalImages`)
 
@@ -354,7 +367,7 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
 
 | ストア | キー | 項目 | インデックス |
 |------|------|------|------|
-| `images` | `mediaId` | `postId`, `index`, `ext`, `filename`（実際の保存パス）, `downloadId`（`chrome.downloads` の ID。0.2.4 より前の記録にはない）, `savedAt` | `postId`, `savedAtMediaId`（`[savedAt, mediaId]`） |
+| `images` | `mediaId` | `postId`, `index`, `ext`, `filename`（実際の保存パス）, `downloadId`（`chrome.downloads` の ID。0.2.4 より前の記録と、補助アプリで保存・移動した記録にはない）, `savedAt` | `postId`, `savedAtMediaId`（`[savedAt, mediaId]`） |
 | `posts` | `postId` | `url`, `screenName`, `displayName`, `postedAt`, `text`, `capturedAt` | `screenName`, `postedAt` |
 | `thumbs` | `mediaId` | `blob`（縮小版の WebP）, `createdAt` | なし |
 
@@ -365,6 +378,7 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
 - `getImage(mediaId)` / `getPost(postId)`
 - `putSavedImage(image, post)`: 画像とポストを 1 トランザクションで記録
 - `setImageDownloadId(mediaId, downloadId)`: 記録に `downloadId` を書き足す（`downloadId` のない既存の記録を履歴ページで引き直したとき）
+- `updateImageFiles(updates)`: ファイルを移動した記録の `filename` を書き換え、移動前のファイルを指す `downloadId` を取り除く。削除された記録・パスが変わった記録には触れない
 - `getThumb(mediaId)` / `putThumb(mediaId, blob)`: 縮小版の読み書き。`putThumb()` は、`images` に記録があるときだけ書き込む（縮小版の作成中に記録が削除されたとき、縮小版だけが残らないようにするため）
 - `deleteImages(mediaIds)`: `images` の記録と対応する `thumbs` を削除し、画像の記録がすべてなくなったポストの `posts` も削除する。1 トランザクションで行い、途中で失敗したら何も削除しない
 - `countImages({ savedFrom, savedTo })`: 件数（保存日の範囲指定可）
@@ -388,7 +402,7 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
 - `loadThumbnail(image)`: 記録済みの縮小版を返す（なければ `null`）。履歴ページのサムネイルの取得はこの関数にまとめている
 - `mediaUrl(image, name)`: `pbs.twimg.com` の画像 URL
 
-**保存先フォルダからの読み込みへの移行（#17）**: File System Access API で保存先フォルダを読めるようになったら、`loadThumbnail()` の中身を「保存ファイルを読んで `createThumbnail()` する」方式に差し替える。ファイルが見つからないときだけ `thumbs` の縮小版を使う併用や、移行後に `thumbs` を消して容量を空けることもできる
+保存先のフォルダを変えても、縮小版は `thumbs` に持ち続ける（補助アプリは、画像の中身を拡張機能に返さない）
 
 ---
 
@@ -402,12 +416,13 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
 - 表示は仮想スクロール: 固定サイズ（220×360px）のカードを格子状に並べ、見えている行と前後 2 行だけを DOM に置く
 - サムネイル: `thumbs` に縮小版があればそれを表示する。なければ X の `?name=thumb` を表示し、裏で縮小版を作って記録する（同時に 3 件まで。画面外に出たカードの分は始める前に取りやめる）。縮小版も X の画像もないとき（元ポストが削除された古い記録）は枠だけ表示する
 - カードの表示: 投稿者、投稿日時、保存日時、保存したファイル名（`filename` のディレクトリ部分を除いたもの。区切りは `\` と `/` の両方。`filename` がない記録は表示しない）、本文（3 行まで）。リンクは **ポスト**（元ポスト）・**画像**（`pbs.twimg.com` のオリジナル画像）・**フォルダ**（保存先フォルダ）
-- **フォルダ** リンク（`showSavedFile(image)`）: 保存したファイルを選択した状態で保存先フォルダを開く（`chrome.downloads.show`。既存の `downloads` 権限で使える）
+- **フォルダ** リンク（`showSavedFile(image)`）: 保存したファイルを選択した状態で保存先フォルダを開く。開けないときは、カードに理由を表示する
+  - まず補助アプリに `filename` を渡して開く。Chrome のダウンロード履歴が消えていても開ける
+  - 補助アプリを使えないときは、Chrome のダウンロード履歴から `chrome.downloads.show` で開く（以下はこの場合の動作）。保存先を設定していて履歴にもないときは「補助アプリを使えないため開けません」と表示する
   - `downloadId` で Chrome のダウンロード履歴を引く（ID の再利用を考え、`filename` と一致するかも確かめる）
   - `downloadId` がない記録（0.2.4 より前）は `chrome.downloads.search({ filename })` で引き直し、見つかったら `downloadId` を記録に書き戻す（移行処理は不要）
   - 見つからない（ダウンロード履歴が消されている）・ファイルが削除されている（`exists: false`）ときは、カードに「ファイルが見つかりません」と表示し、`chrome.downloads.showDefaultFolder()` で Downloads フォルダを開く。`exists` は Chrome が `search()` 時に確かめる値のため、古いことがある
   - ファイルを直接開く `chrome.downloads.open` は使わない（`downloads.open` 権限の追加が必要なため）。`file://` リンクは拡張機能ページから開けない
-  - #17（File System Access API）で Downloads 以外に保存するようになったら、`showSavedFile()` の中身を差し替える
 - **記録の削除**: カードの「削除」（1 件）と、カード左上のチェックボックスで選んだ複数件の「選択した記録を削除」（選択中だけ画面下に出るバー）
   - どちらも件数を示すダイアログで確認してから `deleteImages()` で削除する。元に戻す機能はない。保存済みのファイルは消さない
   - 選択状態は `mediaId` の `Set` で持つ。仮想スクロールでカードが DOM から外れても保たれる
@@ -416,6 +431,31 @@ Preview ボタン（アクションバー）を押した時点で読み取り、
   - 失敗したときはダイアログに理由を表示し、選択と一覧はそのまま残す
   - バックアップ・復元の実行中は削除できない（`images`・`posts` を分けて読み書きするため、間に削除が入ると元ポストのない画像ができる）
   - 削除した画像は未保存として扱われ、Preview ボタンから開き直すと再び保存できる（元ポスト情報が必要なため、画像 URL を直接開いた場合は保存できない）
+
+### `scripts/save-location-panel.js` / `scripts/relocate.js`
+
+履歴ページの「保存先」。`save-location-panel.js` が画面、`relocate.js` が既存ファイルの移動を受け持つ。
+
+- **フォルダを選ぶ**: 補助アプリが出すフォルダ選択の画面で選ぶ → 確認ダイアログ（既存のファイルも移すかを選ぶ）→ 補助アプリに確定させ（`commitFolder`）、`saveDir` を記録 → 移すと選んだら移動
+- **Downloads に戻す**: `saveDir` を消すだけ。ファイルは移動しない。補助アプリがなくても行える
+- パネルを開いたときに保存先を確かめ、使えなければ理由と対処を表示する
+- **既存のファイルを移動** (`relocateImages()`):
+  - 対象は「`filename` が、今の保存先でのパス（`{保存先}\{今のパスの末尾 2 つ}`）と違う記録」。途中経過は記録せず、毎回この条件で探すため、中止・失敗しても、もう一度実行すれば残りから続けられる
+  - 20 件ずつ補助アプリに渡し、移動できた分の `filename` をその都度書き換える
+  - 見つからないファイル・移動できないファイルは件数を表示し、記録は変えない
+  - 空になった元のフォルダは残す（補助アプリが保存先の外で消すのは、移したファイルだけにするため）
+- 変更・移動の実行中は、記録の削除・バックアップ・復元をできないようにする（逆も同じ）
+- `saveDir` はバックアップに含まれない。拡張機能を入れ直したときは、保存先を選び直す
+
+### `scripts/native.js`
+
+補助アプリとのやり取り。Service Worker と履歴ページで共用する ES モジュール。`withHost(task)` で接続・バージョンの確認・切断を行う。エラーは、利用者に見せる理由と対処を `message` に持つ `NativeError` にする。
+
+- 未インストール（`host-missing`）と、ID が許可されていない場合（`host-forbidden`）は、`chrome.runtime.lastError` の文言で区別する
+
+### `scripts/base64.js`
+
+`blobToBase64(blob)`。バックアップと、補助アプリへの受け渡しで使う。
 
 ### `scripts/backup.js` / `scripts/backup-panel.js`
 
@@ -576,6 +616,59 @@ urlObj.searchParams.set('name', 'orig');
 
 ---
 
+## 補助アプリ（`native-host/PorphyrioHost.cs`）
+
+`chrome.downloads` は Downloads の下にしか保存できないため、Chrome の [Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) で呼び出す Windows 用の小さなアプリに、ファイルの保存・移動・エクスプローラーでの表示を任せる。通信はしない。保存先を設定しなければ、なくても今までどおり使える。
+
+File System Access API を使わないのは、フルパスを得られず「フォルダ」リンクからエクスプローラーを開けないため、またフォルダの許可を取り直す操作が必要になるため。
+
+### 書き込む場所の制限
+
+- 保存先は、アプリが自分で出すフォルダ選択の画面で選ばれたものだけを受け付け、`config.json`（アプリと同じフォルダ）に記録する。拡張機能から任意のパスを保存先に指定することはできない
+- 拡張機能は要求ごとに保存先（`root`）を送り、アプリの設定と違えば `root-mismatch` で止まる
+- 書き込むパスは `{投稿者}/{数字}_{数字}.{画像の拡張子}` の形だけを受け付け、保存先の下にあることを確かめる
+- 移動元として読み取り・削除するのは、移動先と同じファイル名（上の形）のファイルだけ
+- 保存先のフォルダ自体がないときは作らずに止まる（外付けドライブが外れているときに、別の場所へ保存しないため）
+- `manifest.json` があるフォルダは保存先にできない（拡張機能のデプロイ先を選ぶと、デプロイ時に画像が消えるため）
+
+### やり取りの形式
+
+4 バイトの長さ（リトルエンディアン）と UTF-8 の JSON。拡張機能が `{ command, ... }` を 1 つ送り、応答を待ってから次を送る。応答は `{ ok: true, ... }` または `{ ok: false, code, message }`。
+
+| command | 送る内容 | 応答 |
+|------|------|------|
+| `hello` | | `{ protocol, root }`。`protocol`（現在 1）が拡張機能の `PROTOCOL` と違えば、拡張機能が更新を案内する |
+| `pickFolder` | `title` | `{ path }`（キャンセルは `null`）。書き込めるかも確かめる |
+| `commitFolder` | | `{ root }`。直前に選ばれたフォルダを保存先にする |
+| `checkFolder` | `root` | 保存先を使えなければエラー |
+| `beginSave` | `root`, `path`, `size` | 一時ファイルを作る |
+| `writeChunk` | `data`（Base64） | 一時ファイルに書き足す |
+| `endSave` | | `{ path }`。大きさを確かめ、一時ファイルを本来の名前に置き換える（同名のファイルは上書き） |
+| `move` | `root`, `items: [{ from, to }]` | `{ results: [{ status, path, sourceLeft }], fatal }` |
+| `show` | `path` | エクスプローラーで選択して表示する。なければ `not-found` |
+
+- 拡張機能からアプリへの 1 メッセージの上限は 64MiB のため、画像は 8MiB ずつ分けて渡す
+- 保存は一時ファイル（`.porphyrio-tmp`）に書いてから置き換える。途中で切断されたら一時ファイルを消す。強制終了されたときは残ることがある
+
+### 移動（`move`）
+
+- 同じドライブでは名前の変更で移す。別のドライブでは、一時ファイルにコピーし、SHA-256 で内容を確かめてから置き換え、最後に元のファイルを消す
+- `status` は `moved` / `missing` / `failed`。中断後の再開のため、次のようにする
+  - 元のファイルがなく移動先にある: 移動した後、記録する前に止まったものとみなして `moved`
+  - 両方にあり内容が同じ: 元のファイルを消して `moved`。消せなければ `sourceLeft: true`
+  - 両方にあり内容が違う: どちらも変えずに `failed`（`conflict`）
+- 空き容量不足や保存先がなくなったときは、続けても失敗するため、そこで止めて `fatal` を返す。それまでの結果も返すので、拡張機能は移動できた分を記録できる
+
+### インストール（`tools/install-native-host.ps1`）
+
+- Windows 標準の `csc.exe`（.NET Framework 4）でビルドし、既定では `C:\Porphyrio\native-host` に置く。ホストのマニフェスト（`com.github.ppoi.porphyrio.json`）を作り、`HKCU\Software\Google\Chrome\NativeMessagingHosts` に登録する。今のユーザーだけが対象で、管理者権限は要らない
+- 接続を許可する拡張機能の ID は、`src/manifest.json` の `key` から求める
+- もう一度実行すると、`config.json` を残したまま更新する
+- `-Uninstall` は、登録・アプリ・`config.json` を取り除く。保存した画像には触れない
+
+---
+
+## 拡張機能の ID とデプロイ
 ## 拡張機能の ID とデプロイ
 
 ### 拡張機能の ID（`manifest.json` の `key`）
@@ -604,7 +697,7 @@ urlObj.searchParams.set('name', 'orig');
 
 ## バージョン情報
 
-- **現在のバージョン**: 0.2.8
+- **現在のバージョン**: 0.3.0
 - **Manifest Version**: 3
 - **対応ブラウザ**: Chrome（MV3対応）
 
