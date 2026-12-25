@@ -685,7 +685,7 @@ File System Access API を使わないのは、フルパスを得られず「フ
 
 ### インストール（`tools/install-native-host.ps1`）
 
-- Windows 標準の `csc.exe`（.NET Framework 4）でビルドし、既定では `C:\Porphyrio\native-host` に置く。ホストのマニフェスト（`com.github.ppoi.porphyrio.json`）を作り、`HKCU\Software\Google\Chrome\NativeMessagingHosts` に登録する。今のユーザーだけが対象で、管理者権限は要らない
+- Windows 標準の `csc.exe`（.NET Framework 4）でビルドし、既定では `D:\Porphyrio\native-host` に置く。ホストのマニフェスト（`com.github.ppoi.porphyrio.json`）を作り、`HKCU\Software\Google\Chrome\NativeMessagingHosts` に登録する。今のユーザーだけが対象で、管理者権限は要らない
 - 接続を許可する拡張機能の ID は、`src/manifest.json` の `key` から求める
 - もう一度実行すると、`config.json` を残したまま更新する
 - `-Uninstall` は、登録・アプリ・`config.json` を取り除く。保存した画像には触れない
@@ -706,7 +706,7 @@ File System Access API を使わないのは、フルパスを得られず「フ
 
 ### `tools/deploy.ps1`
 
-`src/` の内容をデプロイ先（既定は `C:\Porphyrio\chrome-extension`。`-Destination` で変更可）に反映する。Windows PowerShell 5.1 と Windows 標準の `robocopy` だけを使う。
+`src/` の内容をデプロイ先（既定は `D:\Porphyrio\chrome-extension`。`-Destination` で変更可）に反映する。Windows PowerShell 5.1 と Windows 標準の `robocopy` だけを使う。
 
 - `robocopy /MIR` で、`src/` にないファイルはデプロイ先からも削除する。日時とサイズが同じファイルは `robocopy` が飛ばすため、反映後にハッシュを比べ、内容が違うものをコピーし直す
 - 次の場合は、何も変えずに中止する（終了コード 1）
@@ -721,7 +721,7 @@ File System Access API を使わないのは、フルパスを得られず「フ
 
 ## バージョン情報
 
-- **現在のバージョン**: 0.3.3
+- **現在のバージョン**: 0.3.4
 - **Manifest Version**: 3
 - **対応ブラウザ**: Chrome（MV3対応）
 

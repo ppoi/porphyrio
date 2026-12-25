@@ -1,7 +1,7 @@
 {
   "name": "Porphyrio",
   "description": "飛べない青い鳥",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzYVOi92CwnyiFxUcH9V8sH87VpiFPgrN862hvZePWyHopiDou7+6hRsJFEsyVjyrapVyS8Tp/tO5NBwzGKKQqu7ymHWKxb6rSwHQ/VL910+KiRYnl+uLOp2qwE9W4NJzdEjibeyLmiKzvN0OwrY6vtk9zdiWai71FahhuXXkRcOdSsutlVGEuy2jl6Rw7gBwYF95oMfom+kfWflDg0jRV9ZR7FdDo6YdSL7pqkiL0NGYpTpucaMoTeZyQg8Sgjoj2sIf7nfvVKjSft0XK5yUM1MPx1zIZYZVsVrY+H2dXMGTi8pfVA7o0hfn+Zkz9a67/mCk7mXd8k9jWC4/RNyneQIDAQAB",
   "manifest_version": 3,
   "permissions": [
