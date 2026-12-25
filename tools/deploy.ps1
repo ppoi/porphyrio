@@ -15,7 +15,7 @@
 [CmdletBinding()]
 param(
     [ValidateNotNullOrEmpty()]
-    [string]$Destination = 'C:\Porphyrio\chrome-extension'
+    [string]$Destination = 'D:\Porphyrio\chrome-extension'
 )
 
 $ErrorActionPreference = 'Stop'

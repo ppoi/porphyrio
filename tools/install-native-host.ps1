@@ -16,7 +16,7 @@
 [CmdletBinding()]
 param(
     [ValidateNotNullOrEmpty()]
-    [string]$Destination = 'C:\Porphyrio\native-host',
+    [string]$Destination = 'D:\Porphyrio\native-host',
     [switch]$Uninstall
 )
 

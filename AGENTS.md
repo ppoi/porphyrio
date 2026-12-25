@@ -57,7 +57,7 @@ Claude Code は、人から指定された Issue 番号を起点に作業しま�
 6. バージョンを上げる（下記「バージョン」）
 7. コミットし、PR を作成する
 
-デプロイ先（`C:\Porphyrio\chrome-extension`）は人が普段使う拡張機能の読み込み元なので、実装中の動作確認では使わない。`tools/deploy.ps1` を試すときは、`-Destination` で一時フォルダを指定する。
+デプロイ先（`D:\Porphyrio\chrome-extension`）は人が普段使う拡張機能の読み込み元なので、実装中の動作確認では使わない。`tools/deploy.ps1` を試すときは、`-Destination` で一時フォルダを指定する。
 
 ### 3. PR 作成（Claude Code）
 
@@ -177,7 +177,7 @@ src/                  拡張機能本体（デプロイ先にコピーし、chro
 native-host/          補助アプリ（Chrome の Native Messaging ホスト。C#）
   PorphyrioHost.cs / app.manifest
 tools/
-  deploy.ps1          src/ をデプロイ先（既定は C:\Porphyrio\chrome-extension）に反映するスクリプト
+  deploy.ps1          src/ をデプロイ先（既定は D:\Porphyrio\chrome-extension）に反映するスクリプト
   install-native-host.ps1  補助アプリをビルドして Chrome に登録するスクリプト（-Uninstall で取り除く）
 DESIGN.md / README.md / AGENTS.md
 .gitattributes / .editorconfig  改行コードの指定（「改行コード」を参照）

@@ -31,7 +31,7 @@ Twitter(X)に投稿された画像のオリジナル版の表示・ダウンロ�
 
 ### 画像の保存先
 - Windows では、補助アプリをインストールすると、画像を Downloads 以外のフォルダ（別のドライブも可）に保存できます
-  1. PowerShell で補助アプリをインストールします（管理者権限は不要。`C:\Porphyrio\native-host` に入り、`-Destination` で変えられます）
+  1. PowerShell で補助アプリをインストールします（管理者権限は不要。`D:\Porphyrio\native-host` に入り、`-Destination` で変えられます）
      ```powershell
      powershell -ExecutionPolicy Bypass -File tools\install-native-host.ps1
      ```
@@ -62,11 +62,11 @@ Twitter(X)に投稿された画像のオリジナル版の表示・ダウンロ�
     - 途中で中止しても、同じファイルをもう一度復元すれば残りを追加できます
 
 ## バージョン
-- **現在のバージョン**: 0.3.3
+- **現在のバージョン**: 0.3.4
 
 ## 開発
 - 拡張機能は、`src/` をコピー（デプロイ）したフォルダから読み込みます（ビルド不要）
-  1. PowerShell でデプロイします（Windows 用）。デプロイ先は `C:\Porphyrio\chrome-extension` で、`-Destination` で変えられます
+  1. PowerShell でデプロイします（Windows 用）。デプロイ先は `D:\Porphyrio\chrome-extension` で、`-Destination` で変えられます
      ```powershell
      powershell -ExecutionPolicy Bypass -File tools\deploy.ps1
      ```
